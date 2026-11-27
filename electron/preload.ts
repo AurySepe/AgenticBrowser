@@ -1,7 +1,13 @@
 import { contextBridge, ipcRenderer } from 'electron';
-import { BrowserAPI, TabsSnapshot } from './types';
+import {
+  BrowserAPI,
+  OpenCodeAPI,
+  OpenCodeStreamEvent,
+  SidebarLayoutState,
+  TabsSnapshot,
+} from './types.js';
 
-const api: BrowserAPI = {
+const browserAPI: BrowserAPI = {
   createTab: (url?: string) => ipcRenderer.invoke('tab:create', url),
   switchTab: (tabId: string) => ipcRenderer.invoke('tab:switch', tabId),
   closeTab: (tabId: string) => ipcRenderer.invoke('tab:close', tabId),
@@ -24,6 +30,50 @@ const api: BrowserAPI = {
     ipcRenderer.on('browser:focus-url', listener);
     return () => ipcRenderer.removeListener('browser:focus-url', listener);
   },
+
+  getSidebarState: () => ipcRenderer.invoke('sidebar:get-state'),
+  toggleSidebar: () => ipcRenderer.invoke('sidebar:toggle'),
+  setSidebarWidth: (width: number) => ipcRenderer.invoke('sidebar:set-width', width),
+  onSidebarUpdated: (callback) => {
+    const listener = (_event: Electron.IpcRendererEvent, state: SidebarLayoutState) => {
+      callback(state);
+    };
+    ipcRenderer.on('sidebar:updated', listener);
+    return () => ipcRenderer.removeListener('sidebar:updated', listener);
+  },
 };
 
-contextBridge.exposeInMainWorld('browserAPI', api);
+const opencodeAPI: OpenCodeAPI = {
+  ensureReady: () => ipcRenderer.invoke('opencode:ensure-ready'),
+  getGeneralDirectory: () => ipcRenderer.invoke('opencode:general-dir'),
+  listProjects: () => ipcRenderer.invoke('opencode:projects-list'),
+  pickProjectDirectory: () => ipcRenderer.invoke('opencode:projects-pick'),
+  pickFiles: (directory) => ipcRenderer.invoke('opencode:files-pick', directory),
+  listSessions: (directory) => ipcRenderer.invoke('opencode:sessions-list', directory),
+  createSession: (directory, title) => ipcRenderer.invoke('opencode:sessions-create', directory, title),
+  deleteSession: (directory, sessionID) => ipcRenderer.invoke('opencode:sessions-delete', directory, sessionID),
+  getMessages: (directory, sessionID) => ipcRenderer.invoke('opencode:sessions-messages', directory, sessionID),
+  sendPrompt: (params) => ipcRenderer.invoke('opencode:chat-prompt', params),
+  runCommand: (params) => ipcRenderer.invoke('opencode:chat-command', params),
+  abortSession: (directory, sessionID) => ipcRenderer.invoke('opencode:chat-abort', directory, sessionID),
+  listModels: (directory) => ipcRenderer.invoke('opencode:models-list', directory),
+  listCommands: (directory) => ipcRenderer.invoke('opencode:commands-list', directory),
+  listSkills: (directory) => ipcRenderer.invoke('opencode:skills-list', directory),
+  listAgents: (directory) => ipcRenderer.invoke('opencode:agents-list', directory),
+  findFiles: (directory, query) => ipcRenderer.invoke('opencode:files-find', directory, query),
+  getMcpStatus: (directory) => ipcRenderer.invoke('opencode:mcp-status', directory),
+  connectMcp: (name, directory) => ipcRenderer.invoke('opencode:mcp-connect', name, directory),
+  disconnectMcp: (name, directory) => ipcRenderer.invoke('opencode:mcp-disconnect', name, directory),
+  replyPermission: (params) => ipcRenderer.invoke('opencode:permission-reply', params),
+  subscribeDirectory: (directory) => ipcRenderer.invoke('opencode:subscribe', directory),
+  onEvent: (callback) => {
+    const listener = (_event: Electron.IpcRendererEvent, payload: OpenCodeStreamEvent) => {
+      callback(payload);
+    };
+    ipcRenderer.on('opencode:event', listener);
+    return () => ipcRenderer.removeListener('opencode:event', listener);
+  },
+};
+
+contextBridge.exposeInMainWorld('browserAPI', browserAPI);
+contextBridge.exposeInMainWorld('opencodeAPI', opencodeAPI);

@@ -1,7 +1,10 @@
 import { BaseWindow, Menu, WebContentsView } from 'electron';
-import { TabState, TabsSnapshot } from './types';
+import { SidebarLayoutState, TabState, TabsSnapshot } from './types.js';
 
 export const HEADER_HEIGHT = 82;
+const DEFAULT_SIDEBAR_WIDTH = 400;
+const MIN_SIDEBAR_WIDTH = 300;
+const MAX_SIDEBAR_WIDTH = 720;
 const DEFAULT_HOME_URL = 'https://www.google.com';
 
 interface TabEntry {
@@ -36,21 +39,26 @@ export function normalizeUrl(rawInput: string): string {
 }
 
 /**
- * Manages browser tab WebContentsViews, layout bounds, navigation events, and shortcuts.
+ * Manages browser tab WebContentsViews, the collapsible right sidebar view, layout bounds, and shortcuts.
  */
 export class TabManager {
   private readonly window: BaseWindow;
   private readonly chromeView: WebContentsView;
+  private readonly sidebarView: WebContentsView;
   private readonly tabs = new Map<string, TabEntry>();
   private activeTabId: string | null = null;
   private tabCounter = 0;
+  private isSidebarOpen = true;
+  private sidebarWidth = DEFAULT_SIDEBAR_WIDTH;
 
-  constructor(window: BaseWindow, chromeView: WebContentsView) {
+  constructor(window: BaseWindow, chromeView: WebContentsView, sidebarView: WebContentsView) {
     this.window = window;
     this.chromeView = chromeView;
+    this.sidebarView = sidebarView;
 
     this.window.on('resize', () => this.updateLayoutBounds());
     this.attachShortcutHandler(this.chromeView);
+    this.attachShortcutHandler(this.sidebarView);
   }
 
   public getSnapshot(): TabsSnapshot {
@@ -58,6 +66,29 @@ export class TabManager {
       tabs: Array.from(this.tabs.values()).map((entry) => ({ ...entry.state })),
       activeTabId: this.activeTabId,
     };
+  }
+
+  public getSidebarState(): SidebarLayoutState {
+    return {
+      isOpen: this.isSidebarOpen,
+      width: this.sidebarWidth,
+    };
+  }
+
+  public toggleSidebar(): SidebarLayoutState {
+    this.isSidebarOpen = !this.isSidebarOpen;
+    this.syncSidebarAttachment();
+    this.updateLayoutBounds();
+    this.emitSidebarUpdated();
+    return this.getSidebarState();
+  }
+
+  public setSidebarWidth(rawWidth: number): SidebarLayoutState {
+    const clamped = Math.max(MIN_SIDEBAR_WIDTH, Math.min(MAX_SIDEBAR_WIDTH, Math.round(rawWidth)));
+    this.sidebarWidth = clamped;
+    this.updateLayoutBounds();
+    this.emitSidebarUpdated();
+    return this.getSidebarState();
   }
 
   public createTab(initialUrl = DEFAULT_HOME_URL): string {
@@ -74,7 +105,7 @@ export class TabManager {
 
     const state: TabState = {
       id,
-      title: 'Nuovo tab',
+      title: 'New Tab',
       url: targetUrl,
       favicon: null,
       isLoading: true,
@@ -105,6 +136,7 @@ export class TabManager {
       }
     }
 
+    this.syncSidebarAttachment();
     this.updateLayoutBounds();
     this.emitTabsUpdated();
   }
@@ -182,6 +214,12 @@ export class TabManager {
 
   public updateLayoutBounds(): void {
     const { width, height } = this.window.getContentBounds();
+    const contentHeight = Math.max(0, height - HEADER_HEIGHT);
+    const effectiveSidebarWidth = this.isSidebarOpen
+      ? Math.min(this.sidebarWidth, Math.max(240, width - 260))
+      : 0;
+    const pageWidth = Math.max(0, width - effectiveSidebarWidth);
+
     this.chromeView.setBounds({ x: 0, y: 0, width, height: HEADER_HEIGHT });
 
     const active = this.getActiveEntry();
@@ -189,9 +227,26 @@ export class TabManager {
       active.view.setBounds({
         x: 0,
         y: HEADER_HEIGHT,
-        width,
-        height: Math.max(0, height - HEADER_HEIGHT),
+        width: pageWidth,
+        height: contentHeight,
       });
+    }
+
+    if (this.isSidebarOpen) {
+      this.sidebarView.setBounds({
+        x: pageWidth,
+        y: HEADER_HEIGHT,
+        width: effectiveSidebarWidth,
+        height: contentHeight,
+      });
+    }
+  }
+
+  private syncSidebarAttachment(): void {
+    if (this.isSidebarOpen) {
+      this.window.contentView.addChildView(this.sidebarView);
+    } else {
+      this.window.contentView.removeChildView(this.sidebarView);
     }
   }
 
@@ -253,24 +308,24 @@ export class TabManager {
     wc.on('context-menu', (_event, params) => {
       const menu = Menu.buildFromTemplate([
         {
-          label: 'Indietro',
+          label: 'Back',
           enabled: wc.navigationHistory.canGoBack(),
           click: () => wc.navigationHistory.goBack(),
         },
         {
-          label: 'Avanti',
+          label: 'Forward',
           enabled: wc.navigationHistory.canGoForward(),
           click: () => wc.navigationHistory.goForward(),
         },
         {
-          label: 'Ricarica',
+          label: 'Reload',
           click: () => wc.reload(),
         },
         { type: 'separator' },
         ...(params.linkURL
           ? [
               {
-                label: 'Apri link in un nuovo tab',
+                label: 'Open link in new tab',
                 click: () => this.createTab(params.linkURL),
               },
               { type: 'separator' as const },
@@ -281,7 +336,7 @@ export class TabManager {
         { role: 'paste', visible: params.isEditable },
         { type: 'separator' },
         {
-          label: 'Ispeziona elemento',
+          label: 'Inspect Element',
           click: () => wc.inspectElement(params.x, params.y),
         },
       ]);
@@ -309,6 +364,9 @@ export class TabManager {
       } else if (isMod && key === 'l') {
         event.preventDefault();
         this.chromeView.webContents.send('browser:focus-url');
+      } else if (isMod && key === 'b') {
+        event.preventDefault();
+        this.toggleSidebar();
       } else if ((isMod && key === 'r') || input.key === 'F5') {
         event.preventDefault();
         this.reload();
@@ -322,6 +380,16 @@ export class TabManager {
   private emitTabsUpdated(): void {
     if (!this.chromeView.webContents.isDestroyed()) {
       this.chromeView.webContents.send('tabs:updated', this.getSnapshot());
+    }
+  }
+
+  private emitSidebarUpdated(): void {
+    const state = this.getSidebarState();
+    if (!this.chromeView.webContents.isDestroyed()) {
+      this.chromeView.webContents.send('sidebar:updated', state);
+    }
+    if (!this.sidebarView.webContents.isDestroyed()) {
+      this.sidebarView.webContents.send('sidebar:updated', state);
     }
   }
 }

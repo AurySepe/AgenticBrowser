@@ -4,6 +4,7 @@ import type { TabState, TabsSnapshot } from '../electron/types';
 export default function App() {
   const [snapshot, setSnapshot] = useState<TabsSnapshot>({ tabs: [], activeTabId: null });
   const [urlInput, setUrlInput] = useState('');
+  const [isSidebarOpen, setIsSidebarOpen] = useState(true);
   const urlInputRef = useRef<HTMLInputElement>(null);
 
   const activeTab: TabState | undefined = useMemo(
@@ -13,7 +14,9 @@ export default function App() {
 
   useEffect(() => {
     void window.browserAPI.getTabsState().then(setSnapshot);
+    void window.browserAPI.getSidebarState().then((s) => setIsSidebarOpen(s.isOpen));
     const unsubTabs = window.browserAPI.onTabsUpdated(setSnapshot);
+    const unsubSidebar = window.browserAPI.onSidebarUpdated((s) => setIsSidebarOpen(s.isOpen));
     const unsubFocus = window.browserAPI.onFocusUrlBar(() => {
       urlInputRef.current?.focus();
       urlInputRef.current?.select();
@@ -21,6 +24,7 @@ export default function App() {
 
     return () => {
       unsubTabs();
+      unsubSidebar();
       unsubFocus();
     };
   }, []);
@@ -64,7 +68,7 @@ export default function App() {
               <button
                 type="button"
                 className="tab-close"
-                aria-label="Chiudi tab"
+                aria-label="Close tab"
                 onClick={(e) => {
                   e.stopPropagation();
                   void window.browserAPI.closeTab(tab.id);
@@ -79,7 +83,7 @@ export default function App() {
         <button
           type="button"
           className="new-tab-btn"
-          title="Nuovo tab (Ctrl+T)"
+          title="New Tab (Ctrl+T)"
           onClick={() => void window.browserAPI.createTab()}
         >
           <PlusIcon />
@@ -90,7 +94,7 @@ export default function App() {
         <button
           type="button"
           className="nav-btn"
-          title="Indietro"
+          title="Back"
           disabled={!activeTab?.canGoBack}
           onClick={() => void window.browserAPI.goBack()}
         >
@@ -100,7 +104,7 @@ export default function App() {
         <button
           type="button"
           className="nav-btn"
-          title="Avanti"
+          title="Forward"
           disabled={!activeTab?.canGoForward}
           onClick={() => void window.browserAPI.goForward()}
         >
@@ -110,7 +114,7 @@ export default function App() {
         <button
           type="button"
           className="nav-btn"
-          title={activeTab?.isLoading ? 'Interrompi' : 'Ricarica (Ctrl+R)'}
+          title={activeTab?.isLoading ? 'Stop' : 'Reload (Ctrl+R)'}
           onClick={() =>
             void (activeTab?.isLoading ? window.browserAPI.stop() : window.browserAPI.reload())
           }
@@ -124,7 +128,7 @@ export default function App() {
             type="text"
             className="url-input"
             value={urlInput}
-            placeholder="Cerca con Google o inserisci un URL"
+            placeholder="Search Google or enter URL"
             onChange={(e) => setUrlInput(e.target.value)}
             onFocus={(e) => e.target.select()}
           />
@@ -137,6 +141,15 @@ export default function App() {
           onClick={() => void window.browserAPI.openDevTools()}
         >
           <CodeIcon />
+        </button>
+
+        <button
+          type="button"
+          className={`nav-btn ${isSidebarOpen ? 'active' : ''}`}
+          title="Toggle Agent Sidebar (Ctrl+B)"
+          onClick={() => void window.browserAPI.toggleSidebar()}
+        >
+          <SidebarIcon />
         </button>
       </div>
     </header>
@@ -197,6 +210,15 @@ function CodeIcon() {
   return (
     <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
       <path d="m16 18 6-6-6-6M8 6l-6 6 6 6" />
+    </svg>
+  );
+}
+
+function SidebarIcon() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+      <rect x="3" y="3" width="18" height="18" rx="2" />
+      <path d="M15 3v18" />
     </svg>
   );
 }

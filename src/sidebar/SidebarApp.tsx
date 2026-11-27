@@ -1,0 +1,523 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type {
+  OpenCodeAgentItem,
+  OpenCodeCommandItem,
+  OpenCodeMcpItem,
+  OpenCodeMessageView,
+  OpenCodeModelOption,
+  OpenCodePermissionItem,
+  OpenCodeProjectItem,
+  OpenCodeSessionItem,
+  OpenCodeSkillItem,
+} from '../../electron/types';
+import { Composer } from './components/Composer';
+import { MessageList } from './components/MessageList';
+import { NavigationDrawer, type SidebarViewMode } from './components/NavigationDrawer';
+import { SidebarHeader } from './components/SidebarHeader';
+
+const MODEL_STORAGE_KEY = 'agenticBrowser.selectedModelKey';
+
+export default function SidebarApp() {
+  const [readyState, setReadyState] = useState<{ ready: boolean; error?: string }>({
+    ready: false,
+  });
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [viewMode, setViewMode] = useState<SidebarViewMode>('chat');
+
+  const [projects, setProjects] = useState<OpenCodeProjectItem[]>([]);
+  const [generalDir, setGeneralDir] = useState('');
+  const [activeProjectDir, setActiveProjectDir] = useState('');
+  const [sessionsByProject, setSessionsByProject] = useState<
+    Record<string, OpenCodeSessionItem[]>
+  >({});
+  const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
+  const [messages, setMessages] = useState<OpenCodeMessageView[]>([]);
+  const [isBusy, setIsBusy] = useState(false);
+
+  const [models, setModels] = useState<OpenCodeModelOption[]>([]);
+  const [selectedModelKey, setSelectedModelKey] = useState('');
+  const [commands, setCommands] = useState<OpenCodeCommandItem[]>([]);
+  const [skills, setSkills] = useState<OpenCodeSkillItem[]>([]);
+  const [agents, setAgents] = useState<OpenCodeAgentItem[]>([]);
+  const [mcpItems, setMcpItems] = useState<OpenCodeMcpItem[]>([]);
+  const [pendingPermission, setPendingPermission] = useState<OpenCodePermissionItem | null>(
+    null,
+  );
+
+  const [promptText, setPromptText] = useState('');
+  const [attachedFiles, setAttachedFiles] = useState<Array<{ path: string; name: string }>>([]);
+
+  const isResizingRef = useRef(false);
+
+  const loadSessions = useCallback(async (directory: string) => {
+    const list = await window.opencodeAPI.listSessions(directory);
+    setSessionsByProject((prev) => ({ ...prev, [directory]: list }));
+    return list;
+  }, []);
+
+  const loadMessages = useCallback(async (directory: string, sessionId: string) => {
+    const msgs = await window.opencodeAPI.getMessages(directory, sessionId);
+    setMessages(msgs);
+  }, []);
+
+  const refreshMcp = useCallback(async (directory?: string) => {
+    const [status, cmdList, skillList, agentList] = await Promise.all([
+      window.opencodeAPI.getMcpStatus(directory),
+      window.opencodeAPI.listCommands(directory),
+      window.opencodeAPI.listSkills(directory),
+      window.opencodeAPI.listAgents(directory),
+    ]);
+    setMcpItems(status);
+    setCommands(cmdList);
+    setSkills(skillList);
+    setAgents(agentList);
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    async function bootstrap() {
+      const status = await window.opencodeAPI.ensureReady();
+      if (cancelled) return;
+      setReadyState(status);
+      if (!status.ready) return;
+
+      const [gDir, projList, modelData] = await Promise.all([
+        window.opencodeAPI.getGeneralDirectory(),
+        window.opencodeAPI.listProjects(),
+        window.opencodeAPI.listModels(),
+      ]);
+      if (cancelled) return;
+
+      setGeneralDir(gDir);
+      setProjects(projList);
+      if (gDir) {
+        await window.opencodeAPI.subscribeDirectory(gDir);
+        await loadSessions(gDir);
+      }
+      setModels(modelData.models);
+      const savedKey = localStorage.getItem(MODEL_STORAGE_KEY);
+      const hasSavedModel =
+        savedKey &&
+        modelData.models.some((m) => `${m.providerID}::${m.modelID}` === savedKey);
+
+      if (hasSavedModel) {
+        setSelectedModelKey(savedKey);
+      } else if (modelData.defaultModel) {
+        setSelectedModelKey(
+          `${modelData.defaultModel.providerID}::${modelData.defaultModel.modelID}`,
+        );
+      }
+
+      if (projList.length > 0) {
+        const firstDir = projList[0].directory;
+        setActiveProjectDir(firstDir);
+        await window.opencodeAPI.subscribeDirectory(firstDir);
+        const sessions = await loadSessions(firstDir);
+        if (sessions.length > 0) {
+          setActiveSessionId(sessions[0].id);
+          await loadMessages(firstDir, sessions[0].id);
+        }
+        await refreshMcp(firstDir);
+      }
+    }
+
+    void bootstrap();
+    return () => {
+      cancelled = true;
+    };
+  }, [loadMessages, loadSessions, refreshMcp]);
+
+  useEffect(() => {
+    const unsub = window.opencodeAPI.onEvent((ev) => {
+      if (ev.directory !== activeProjectDir) return;
+
+      if (ev.type === 'session.idle') {
+        setIsBusy(false);
+        if (activeSessionId) {
+          void loadMessages(activeProjectDir, activeSessionId);
+          void loadSessions(activeProjectDir);
+        }
+      } else if (ev.type === 'session.updated') {
+        void loadSessions(activeProjectDir);
+      } else if (
+        ev.type === 'message.updated' ||
+        ev.type === 'message.part.updated' ||
+        ev.type === 'message.part.delta'
+      ) {
+        if (activeSessionId) {
+          void loadMessages(activeProjectDir, activeSessionId);
+        }
+      } else if (ev.type === 'permission.asked') {
+        const payload = ev.payload as { properties?: OpenCodePermissionItem };
+        if (payload.properties) {
+          setPendingPermission(payload.properties);
+        }
+      } else if (ev.type === 'mcp.tools.changed') {
+        void refreshMcp(activeProjectDir);
+      }
+    });
+    return unsub;
+  }, [activeProjectDir, activeSessionId, loadMessages, loadSessions, refreshMcp]);
+
+  useEffect(() => {
+    const handleMouseMove = (e: MouseEvent) => {
+      if (!isResizingRef.current) return;
+      const newWidth = window.innerWidth - e.clientX;
+      if (newWidth >= 280) {
+        void window.browserAPI.setSidebarWidth(newWidth);
+      }
+    };
+    const handleMouseUp = () => {
+      isResizingRef.current = false;
+    };
+    window.addEventListener('mousemove', handleMouseMove);
+    window.addEventListener('mouseup', handleMouseUp);
+    return () => {
+      window.removeEventListener('mousemove', handleMouseMove);
+      window.removeEventListener('mouseup', handleMouseUp);
+    };
+  }, []);
+
+  const handleSelectProject = async (directory: string) => {
+    setActiveProjectDir(directory);
+    await window.opencodeAPI.subscribeDirectory(directory);
+    const sessions = await loadSessions(directory);
+    if (sessions.length > 0) {
+      setActiveSessionId(sessions[0].id);
+      await loadMessages(directory, sessions[0].id);
+    } else {
+      setActiveSessionId(null);
+      setMessages([]);
+    }
+    await refreshMcp(directory);
+  };
+
+  const handleAddProject = async () => {
+    const item = await window.opencodeAPI.pickProjectDirectory();
+    if (!item) return;
+    setProjects((prev) => {
+      if (prev.some((p) => p.directory === item.directory)) return prev;
+      return [item, ...prev];
+    });
+    await handleSelectProject(item.directory);
+  };
+
+  const handleNewConversation = () => {
+    setActiveSessionId(null);
+    setMessages([]);
+    setViewMode('chat');
+  };
+
+  const handleNewGeneralChat = async () => {
+    if (!generalDir) return;
+    setActiveProjectDir(generalDir);
+    await window.opencodeAPI.subscribeDirectory(generalDir);
+    setActiveSessionId(null);
+    setMessages([]);
+    setViewMode('chat');
+  };
+
+  const handleNewChatInProject = async (directory: string) => {
+    setActiveProjectDir(directory);
+    await window.opencodeAPI.subscribeDirectory(directory);
+    await loadSessions(directory);
+    setActiveSessionId(null);
+    setMessages([]);
+    setViewMode('chat');
+  };
+
+  const handleDeleteSession = async (directory: string, sessionId: string) => {
+    await window.opencodeAPI.deleteSession(directory, sessionId);
+    const updated = await loadSessions(directory);
+    if (activeSessionId === sessionId) {
+      if (updated.length > 0) {
+        setActiveSessionId(updated[0].id);
+        await loadMessages(directory, updated[0].id);
+      } else {
+        setActiveSessionId(null);
+        setMessages([]);
+      }
+    }
+  };
+
+  const handleSend = async () => {
+    if (!activeProjectDir) return;
+    const textToSend = promptText;
+    const filesToSend = attachedFiles;
+
+    let targetSessionId = activeSessionId;
+    if (!targetSessionId) {
+      const created = await window.opencodeAPI.createSession(activeProjectDir);
+      targetSessionId = created.id;
+      setActiveSessionId(targetSessionId);
+    }
+
+    const [providerID, modelID] = selectedModelKey.split('::');
+    const model = providerID && modelID ? { providerID, modelID } : undefined;
+
+    setPromptText('');
+    setAttachedFiles([]);
+    setIsBusy(true);
+
+    const trimmed = textToSend.trim();
+    const cmdMatch = trimmed.match(/^\/([^\s]+)(?:\s+([\s\S]*))?$/);
+    if (cmdMatch && commands.some((c) => c.name === cmdMatch[1])) {
+      await window.opencodeAPI.runCommand({
+        directory: activeProjectDir,
+        sessionID: targetSessionId,
+        command: cmdMatch[1],
+        args: cmdMatch[2] ?? '',
+        model,
+      });
+      return;
+    }
+
+    await window.opencodeAPI.sendPrompt({
+      directory: activeProjectDir,
+      sessionID: targetSessionId,
+      text: textToSend,
+      files: filesToSend,
+      model,
+    });
+  };
+
+  const activeTitle = useMemo(() => {
+    if (viewMode === 'customizations') return 'Customizations (MCP)';
+    if (viewMode === 'settings') return 'Settings';
+    const current = (sessionsByProject[activeProjectDir] ?? []).find(
+      (s) => s.id === activeSessionId,
+    );
+    return current?.title || 'New Conversation';
+  }, [activeProjectDir, activeSessionId, sessionsByProject, viewMode]);
+
+  return (
+    <div className="sidebar-root">
+      <div
+        className="resize-handle"
+        onMouseDown={() => {
+          isResizingRef.current = true;
+        }}
+        title="Drag to resize"
+      />
+
+      <SidebarHeader
+        title={activeTitle}
+        onOpenDrawer={() => setDrawerOpen(true)}
+        onNewChat={handleNewConversation}
+      />
+
+      {!readyState.ready && (
+        <div className={`sb-status-banner ${readyState.error ? 'error' : ''}`}>
+          {readyState.error
+            ? `Failed to start OpenCode: ${readyState.error}`
+            : 'Starting OpenCode server…'}
+        </div>
+      )}
+
+      {viewMode === 'chat' && (
+        <>
+          <MessageList messages={messages} isBusy={isBusy} />
+
+          {pendingPermission && (
+            <div className="permission-card">
+              <div style={{ fontSize: 12 }}>
+                Permission requested: <strong>{pendingPermission.permission}</strong>
+              </div>
+              <div className="permission-actions">
+                <button
+                  type="button"
+                  className="small-btn"
+                  onClick={() => {
+                    void window.opencodeAPI.replyPermission({
+                      directory: activeProjectDir,
+                      requestID: pendingPermission.id,
+                      reply: 'once',
+                    });
+                    setPendingPermission(null);
+                  }}
+                >
+                  Allow once
+                </button>
+                <button
+                  type="button"
+                  className="small-btn"
+                  onClick={() => {
+                    void window.opencodeAPI.replyPermission({
+                      directory: activeProjectDir,
+                      requestID: pendingPermission.id,
+                      reply: 'reject',
+                    });
+                    setPendingPermission(null);
+                  }}
+                >
+                  Reject
+                </button>
+              </div>
+            </div>
+          )}
+
+          <Composer
+            text={promptText}
+            activeProjectDir={activeProjectDir}
+            attachedFiles={attachedFiles}
+            models={models}
+            commands={commands}
+            agents={agents}
+            selectedModelKey={selectedModelKey}
+            isBusy={isBusy}
+            disabled={!readyState.ready || !activeProjectDir}
+            onTextChange={setPromptText}
+            onPickFiles={() => {
+              if (!activeProjectDir) return;
+              void window.opencodeAPI.pickFiles(activeProjectDir).then((picked) => {
+                if (picked.length > 0) {
+                  setAttachedFiles((prev) => [...prev, ...picked]);
+                }
+              });
+            }}
+            onAttachFile={(file) =>
+              setAttachedFiles((prev) =>
+                prev.some((f) => f.path === file.path) ? prev : [...prev, file],
+              )
+            }
+            onRemoveFile={(filePath) =>
+              setAttachedFiles((prev) => prev.filter((f) => f.path !== filePath))
+            }
+            onSelectModel={(key) => {
+              setSelectedModelKey(key);
+              localStorage.setItem(MODEL_STORAGE_KEY, key);
+            }}
+            onSend={() => void handleSend()}
+            onAbort={() => {
+              if (activeProjectDir && activeSessionId) {
+                void window.opencodeAPI.abortSession(activeProjectDir, activeSessionId);
+                setIsBusy(false);
+              }
+            }}
+          />
+        </>
+      )}
+
+      {viewMode === 'customizations' && (
+        <div className="subview">
+          <div className="subview-header">
+            <span className="subview-title">MCP Servers</span>
+            <button
+              type="button"
+              className="small-btn"
+              onClick={() => void refreshMcp(activeProjectDir)}
+            >
+              Refresh
+            </button>
+          </div>
+          {mcpItems.length === 0 ? (
+            <div className="card" style={{ color: 'var(--sb-muted)' }}>
+              No MCP servers configured for this workspace.
+            </div>
+          ) : (
+            mcpItems.map((mcp) => (
+              <div key={mcp.name} className="card">
+                <div className="mcp-row">
+                  <strong>{mcp.name}</strong>
+                  <span className={`badge ${mcp.status}`}>{mcp.status}</span>
+                </div>
+                {mcp.error && (
+                  <span style={{ fontSize: 11, color: '#ff9496' }}>{mcp.error}</span>
+                )}
+                <div style={{ display: 'flex', gap: 6 }}>
+                  <button
+                    type="button"
+                    className="small-btn"
+                    onClick={() =>
+                      void window.opencodeAPI
+                        .connectMcp(mcp.name, activeProjectDir)
+                        .then(() => refreshMcp(activeProjectDir))
+                    }
+                  >
+                    Connect
+                  </button>
+                  <button
+                    type="button"
+                    className="small-btn"
+                    onClick={() =>
+                      void window.opencodeAPI
+                        .disconnectMcp(mcp.name, activeProjectDir)
+                        .then(() => refreshMcp(activeProjectDir))
+                    }
+                  >
+                    Disconnect
+                  </button>
+                </div>
+              </div>
+            ))
+          )}
+
+          <div className="subview-header" style={{ marginTop: 8 }}>
+            <span className="subview-title">Skills ({skills.length})</span>
+          </div>
+          {skills.length === 0 ? (
+            <div className="card" style={{ color: 'var(--sb-muted)' }}>
+              No skills found for this workspace.
+            </div>
+          ) : (
+            skills.map((skill) => (
+              <div key={skill.name} className="card">
+                <div className="mcp-row">
+                  <strong>/{skill.name}</strong>
+                  <span className="badge">skill</span>
+                </div>
+                {skill.description && (
+                  <span style={{ fontSize: 12, color: 'var(--sb-muted)' }}>
+                    {skill.description}
+                  </span>
+                )}
+              </div>
+            ))
+          )}
+        </div>
+      )}
+
+      {viewMode === 'settings' && (
+        <div className="subview">
+          <div className="subview-title">Settings</div>
+          <div className="card">
+            <div>
+              <strong>Active workspace:</strong>
+            </div>
+            <div style={{ fontSize: 12, color: 'var(--sb-muted)', wordBreak: 'break-all' }}>
+              {activeProjectDir || 'None'}
+            </div>
+            <div style={{ fontSize: 12, color: 'var(--sb-muted)', marginTop: 6 }}>
+              Providers, API keys, and OAuth subscriptions are managed through OpenCode
+              configuration (`opencode auth login` or `opencode.json`).
+            </div>
+          </div>
+        </div>
+      )}
+
+      <NavigationDrawer
+        isOpen={drawerOpen}
+        viewMode={viewMode}
+        generalDir={generalDir}
+        projects={projects}
+        activeProjectDir={activeProjectDir}
+        sessionsByProject={sessionsByProject}
+        activeSessionId={activeSessionId}
+        onClose={() => setDrawerOpen(false)}
+        onNewConversation={handleNewConversation}
+        onNewGeneralChat={() => void handleNewGeneralChat()}
+        onSelectViewMode={setViewMode}
+        onSelectProject={(dir) => void handleSelectProject(dir)}
+        onNewChatInProject={(dir) => void handleNewChatInProject(dir)}
+        onAddProject={() => void handleAddProject()}
+        onSelectSession={(dir, id) => {
+          setActiveProjectDir(dir);
+          setActiveSessionId(id);
+          void loadMessages(dir, id);
+        }}
+        onDeleteSession={(dir, id) => void handleDeleteSession(dir, id)}
+      />
+    </div>
+  );
+}

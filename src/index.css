@@ -187,6 +187,11 @@ body,
   background: rgba(255, 255, 255, 0.1);
 }
 
+.nav-btn.active {
+  background: rgba(88, 101, 242, 0.22);
+  color: #ffffff;
+}
+
 .nav-btn:disabled {
   color: var(--text-secondary);
   opacity: 0.4;
