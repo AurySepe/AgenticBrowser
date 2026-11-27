@@ -1,11 +1,13 @@
 import { app, BaseWindow, ipcMain, Menu, WebContentsView } from 'electron';
 import path from 'path';
 import { OpenCodeService } from './opencodeService.js';
+import { PageMcpBridge } from './pageMcpBridge.js';
 import { HEADER_HEIGHT, TabManager } from './tabManager.js';
 
 let mainWindow: BaseWindow | null = null;
 let tabManager: TabManager | null = null;
 let opencodeService: OpenCodeService | null = null;
+let pageMcpBridge: PageMcpBridge | null = null;
 
 function createMainWindow(): void {
   mainWindow = new BaseWindow({
@@ -44,8 +46,29 @@ function createMainWindow(): void {
   const { width } = mainWindow.getContentBounds();
   chromeView.setBounds({ x: 0, y: 0, width, height: HEADER_HEIGHT });
 
-  tabManager = new TabManager(mainWindow, chromeView, sidebarView);
+  pageMcpBridge = new PageMcpBridge();
+  tabManager = new TabManager(mainWindow, chromeView, sidebarView, pageMcpBridge);
   opencodeService = new OpenCodeService(mainWindow, sidebarView);
+
+  pageMcpBridge.setHostAdapter({
+    attachRemoteMcp: (name, url, directory) =>
+      opencodeService!.addAndConnectRemoteMcp(name, url, directory),
+    detachMcp: (name, directory) => opencodeService!.disconnectMcp(name, directory),
+    getActiveDirectories: () => opencodeService?.getSubscribedDirectories() ?? [],
+  });
+  opencodeService.setOnDirectorySubscribed(async (directory) => {
+    if (pageMcpBridge) {
+      await pageMcpBridge.syncDirectory(directory);
+      await pageMcpBridge.waitForPending();
+    }
+  });
+  pageMcpBridge.onChange((items) => {
+    tabManager?.syncPageMcpItems(items);
+    if (!sidebarView.webContents.isDestroyed()) {
+      sidebarView.webContents.send('page-mcp:updated', items);
+    }
+  });
+
   tabManager.updateLayoutBounds();
 
   const devServerUrl = process.env.VITE_DEV_SERVER_URL;
@@ -62,6 +85,8 @@ function createMainWindow(): void {
   });
 
   mainWindow.on('closed', () => {
+    pageMcpBridge?.stop();
+    pageMcpBridge = null;
     opencodeService?.dispose();
     opencodeService = null;
     mainWindow = null;
@@ -121,6 +146,23 @@ function registerIpcHandlers(): void {
     (_event, dir: string, query: string) => opencodeService?.findFiles(dir, query) ?? [],
   );
   ipcMain.handle('opencode:mcp-status', (_event, dir?: string) => opencodeService?.getMcpStatus(dir) ?? []);
+  ipcMain.handle('page-mcp:list', () => pageMcpBridge?.listItems() ?? []);
+  ipcMain.handle('page-mcp:toggle', (_event, tabId: string, enabled: boolean) =>
+    pageMcpBridge?.setTabEnabled(tabId, enabled),
+  );
+  ipcMain.on('page-mcp:register', (event, meta: { name: string }) => {
+    const tabMeta = tabManager?.getTabMetaBySender(event.sender) ?? {
+      title: 'Page',
+      url: event.sender.getURL(),
+    };
+    void pageMcpBridge?.registerFromSender(event.sender, meta, tabMeta);
+  });
+  ipcMain.on('page-mcp:message', (event, msg: unknown) => {
+    pageMcpBridge?.handlePageMessage(event.sender, msg);
+  });
+  ipcMain.on('page-mcp:unregister', (event) => {
+    void pageMcpBridge?.unregisterFromSender(event.sender);
+  });
   ipcMain.handle(
     'opencode:mcp-connect',
     (_event, name: string, dir?: string) => opencodeService?.connectMcp(name, dir),
@@ -146,6 +188,7 @@ app.whenReady().then(() => {
 });
 
 app.on('will-quit', () => {
+  pageMcpBridge?.stop();
   opencodeService?.dispose();
 });
 

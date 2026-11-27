@@ -3,6 +3,7 @@ import {
   BrowserAPI,
   OpenCodeAPI,
   OpenCodeStreamEvent,
+  PageMcpItem,
   SidebarLayoutState,
   TabsSnapshot,
 } from './types.js';
@@ -62,6 +63,15 @@ const opencodeAPI: OpenCodeAPI = {
   listAgents: (directory) => ipcRenderer.invoke('opencode:agents-list', directory),
   findFiles: (directory, query) => ipcRenderer.invoke('opencode:files-find', directory, query),
   getMcpStatus: (directory) => ipcRenderer.invoke('opencode:mcp-status', directory),
+  listPageMcps: () => ipcRenderer.invoke('page-mcp:list'),
+  togglePageMcp: (tabId, enabled) => ipcRenderer.invoke('page-mcp:toggle', tabId, enabled),
+  onPageMcpsUpdated: (callback) => {
+    const listener = (_event: Electron.IpcRendererEvent, items: PageMcpItem[]) => {
+      callback(items);
+    };
+    ipcRenderer.on('page-mcp:updated', listener);
+    return () => ipcRenderer.removeListener('page-mcp:updated', listener);
+  },
   connectMcp: (name, directory) => ipcRenderer.invoke('opencode:mcp-connect', name, directory),
   disconnectMcp: (name, directory) => ipcRenderer.invoke('opencode:mcp-disconnect', name, directory),
   replyPermission: (params) => ipcRenderer.invoke('opencode:permission-reply', params),

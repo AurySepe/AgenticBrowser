@@ -65,6 +65,11 @@ export default function App() {
                 )}
               </span>
               <span className="tab-title">{tab.title}</span>
+              {tab.hasMcp && (
+                <span className="tab-mcp-badge" title={`MCP Server: ${tab.mcpName ?? 'active'}`}>
+                  MCP
+                </span>
+              )}
               <button
                 type="button"
                 className="tab-close"

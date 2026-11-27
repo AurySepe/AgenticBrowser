@@ -1,5 +1,7 @@
-import { BaseWindow, Menu, WebContentsView } from 'electron';
-import { SidebarLayoutState, TabState, TabsSnapshot } from './types.js';
+import { BaseWindow, Menu, WebContents, WebContentsView } from 'electron';
+import path from 'path';
+import type { PageMcpBridge } from './pageMcpBridge.js';
+import { PageMcpItem, SidebarLayoutState, TabState, TabsSnapshot } from './types.js';
 
 export const HEADER_HEIGHT = 82;
 const DEFAULT_SIDEBAR_WIDTH = 400;
@@ -45,16 +47,23 @@ export class TabManager {
   private readonly window: BaseWindow;
   private readonly chromeView: WebContentsView;
   private readonly sidebarView: WebContentsView;
+  private readonly pageMcpBridge?: PageMcpBridge;
   private readonly tabs = new Map<string, TabEntry>();
   private activeTabId: string | null = null;
   private tabCounter = 0;
   private isSidebarOpen = true;
   private sidebarWidth = DEFAULT_SIDEBAR_WIDTH;
 
-  constructor(window: BaseWindow, chromeView: WebContentsView, sidebarView: WebContentsView) {
+  constructor(
+    window: BaseWindow,
+    chromeView: WebContentsView,
+    sidebarView: WebContentsView,
+    pageMcpBridge?: PageMcpBridge,
+  ) {
     this.window = window;
     this.chromeView = chromeView;
     this.sidebarView = sidebarView;
+    this.pageMcpBridge = pageMcpBridge;
 
     this.window.on('resize', () => this.updateLayoutBounds());
     this.attachShortcutHandler(this.chromeView);
@@ -97,6 +106,7 @@ export class TabManager {
 
     const view = new WebContentsView({
       webPreferences: {
+        preload: path.join(__dirname, 'tabPreload.js'),
         contextIsolation: true,
         nodeIntegration: false,
         sandbox: true,
@@ -111,10 +121,12 @@ export class TabManager {
       isLoading: true,
       canGoBack: false,
       canGoForward: false,
+      hasMcp: false,
     };
 
     const entry: TabEntry = { view, state };
     this.tabs.set(id, entry);
+    this.pageMcpBridge?.bindTab(id, view.webContents);
 
     this.wireTabEvents(id, entry);
     this.attachShortcutHandler(view);
@@ -141,6 +153,33 @@ export class TabManager {
     this.emitTabsUpdated();
   }
 
+  public getTabMetaBySender(sender: WebContents): { title: string; url: string } {
+    for (const entry of this.tabs.values()) {
+      if (entry.view.webContents.id === sender.id) {
+        return { title: entry.state.title, url: entry.state.url };
+      }
+    }
+    return { title: 'Page', url: sender.getURL() };
+  }
+
+  public syncPageMcpItems(items: PageMcpItem[]): void {
+    const byTab = new Map(items.map((item) => [item.tabId, item]));
+    let changed = false;
+    for (const [id, entry] of this.tabs.entries()) {
+      const mcp = byTab.get(id);
+      const nextHas = Boolean(mcp && mcp.enabled);
+      const nextName = mcp?.displayName;
+      if (entry.state.hasMcp !== nextHas || entry.state.mcpName !== nextName) {
+        entry.state.hasMcp = nextHas;
+        entry.state.mcpName = nextName;
+        changed = true;
+      }
+    }
+    if (changed) {
+      this.emitTabsUpdated();
+    }
+  }
+
   public closeTab(tabId: string): void {
     const entry = this.tabs.get(tabId);
     if (!entry) return;
@@ -148,6 +187,7 @@ export class TabManager {
     const keys = Array.from(this.tabs.keys());
     const closingIndex = keys.indexOf(tabId);
 
+    this.pageMcpBridge?.unbindTab(entry.view.webContents.id);
     this.window.contentView.removeChildView(entry.view);
     if (!entry.view.webContents.isDestroyed()) {
       entry.view.webContents.close();
@@ -267,12 +307,23 @@ export class TabManager {
 
     wc.on('page-title-updated', (_event, title) => {
       entry.state.title = title || entry.state.url;
+      this.pageMcpBridge?.updateTabMeta(tabId, { title: entry.state.title });
       this.emitTabsUpdated();
     });
 
     wc.on('page-favicon-updated', (_event, favicons) => {
       entry.state.favicon = favicons[0] ?? null;
       this.emitTabsUpdated();
+    });
+
+    wc.on('did-start-navigation', (_event, _url, isInPlace, isMainFrame) => {
+      if (isMainFrame && !isInPlace) {
+        void this.pageMcpBridge?.unregisterTab(tabId);
+      }
+    });
+
+    wc.on('render-process-gone', () => {
+      void this.pageMcpBridge?.unregisterTab(tabId);
     });
 
     wc.on('did-start-loading', () => {
@@ -283,6 +334,10 @@ export class TabManager {
     wc.on('did-stop-loading', () => {
       entry.state.isLoading = false;
       this.syncNavigationState(entry);
+      this.pageMcpBridge?.updateTabMeta(tabId, {
+        title: entry.state.title,
+        url: entry.state.url,
+      });
       this.emitTabsUpdated();
     });
 

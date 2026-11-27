@@ -6,6 +6,18 @@ export interface TabState {
   isLoading: boolean;
   canGoBack: boolean;
   canGoForward: boolean;
+  hasMcp?: boolean;
+  mcpName?: string;
+}
+
+export interface PageMcpItem {
+  tabId: string;
+  uniqueName: string;
+  displayName: string;
+  pageTitle: string;
+  pageUrl: string;
+  enabled: boolean;
+  status: 'connected' | 'disabled' | 'error';
 }
 
 export interface TabsSnapshot {
@@ -70,6 +82,9 @@ export interface OpenCodePartView {
   toolName?: string;
   toolStatus?: string;
   toolTitle?: string;
+  toolInput?: Record<string, unknown>;
+  toolOutput?: string;
+  toolError?: string;
 }
 
 export interface OpenCodeMessageView {
@@ -146,6 +161,9 @@ export interface OpenCodeAPI {
   listAgents: (directory?: string) => Promise<OpenCodeAgentItem[]>;
   findFiles: (directory: string, query: string) => Promise<string[]>;
   getMcpStatus: (directory?: string) => Promise<OpenCodeMcpItem[]>;
+  listPageMcps: () => Promise<PageMcpItem[]>;
+  togglePageMcp: (tabId: string, enabled: boolean) => Promise<void>;
+  onPageMcpsUpdated: (callback: (items: PageMcpItem[]) => void) => () => void;
   connectMcp: (name: string, directory?: string) => Promise<void>;
   disconnectMcp: (name: string, directory?: string) => Promise<void>;
   replyPermission: (params: {

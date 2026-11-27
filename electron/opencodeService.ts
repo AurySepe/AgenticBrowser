@@ -38,12 +38,23 @@ function mapPart(part: Part): OpenCodePartView {
     const state = part.state;
     const toolTitle =
       'title' in state && typeof state.title === 'string' ? state.title : undefined;
+    const toolInput =
+      'input' in state && state.input && typeof state.input === 'object'
+        ? state.input
+        : undefined;
+    const toolOutput =
+      'output' in state && typeof state.output === 'string' ? state.output : undefined;
+    const toolError =
+      'error' in state && typeof state.error === 'string' ? state.error : undefined;
     return {
       id: part.id,
       type: 'tool',
       toolName: part.tool,
       toolStatus: state.status,
       toolTitle,
+      toolInput,
+      toolOutput,
+      toolError,
     };
   }
   return { id: part.id, type: 'other' };
@@ -70,6 +81,7 @@ export class OpenCodeService {
   private readonly streamAborts = new Map<string, AbortController>();
   private readonly unconfirmedSessions = new Map<string, string>();
   private readonly generalDir: string;
+  private onDirectorySubscribed?: (directory: string) => Promise<void>;
 
   constructor(window: BaseWindow, sidebarView: WebContentsView) {
     this.window = window;
@@ -88,6 +100,32 @@ export class OpenCodeService {
 
   public getGeneralDirectory(): string {
     return this.generalDir;
+  }
+
+  public setOnDirectorySubscribed(handler: (directory: string) => Promise<void>): void {
+    this.onDirectorySubscribed = handler;
+  }
+
+  public getSubscribedDirectories(): string[] {
+    return Array.from(this.streamAborts.keys());
+  }
+
+  public async addAndConnectRemoteMcp(
+    name: string,
+    url: string,
+    directory: string,
+  ): Promise<void> {
+    const client = await this.getClient();
+    await client.mcp.add({
+      directory,
+      name,
+      config: {
+        type: 'remote',
+        url,
+        enabled: true,
+      },
+    });
+    await client.mcp.connect({ name, directory });
   }
 
   public async ensureReady(): Promise<{ ready: boolean; error?: string }> {
@@ -394,6 +432,7 @@ export class OpenCodeService {
   }
 
   public async subscribeDirectory(directory: string): Promise<void> {
+    await this.onDirectorySubscribed?.(directory);
     if (this.streamAborts.has(directory)) return;
     const client = await this.getClient();
     const controller = new AbortController();

@@ -2,8 +2,11 @@ import { KeyboardEvent, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   OpenCodeAgentItem,
   OpenCodeCommandItem,
+  OpenCodeMcpItem,
   OpenCodeModelOption,
+  PageMcpItem,
 } from '../../../electron/types';
+import { McpStatusPicker } from './McpStatusPicker';
 import { ModelPicker } from './ModelPicker';
 
 interface ComposerProps {
@@ -13,6 +16,8 @@ interface ComposerProps {
   models: OpenCodeModelOption[];
   commands: OpenCodeCommandItem[];
   agents: OpenCodeAgentItem[];
+  pageMcps: PageMcpItem[];
+  workspaceMcps: OpenCodeMcpItem[];
   selectedModelKey: string;
   isBusy: boolean;
   disabled: boolean;
@@ -21,6 +26,10 @@ interface ComposerProps {
   onAttachFile: (file: { path: string; name: string }) => void;
   onRemoveFile: (path: string) => void;
   onSelectModel: (key: string) => void;
+  onTogglePageMcp: (tabId: string, enabled: boolean) => void;
+  onConnectWorkspaceMcp: (name: string) => void;
+  onDisconnectWorkspaceMcp: (name: string) => void;
+  onOpenCustomizations: () => void;
   onSend: () => void;
   onAbort: () => void;
 }
@@ -37,6 +46,8 @@ export function Composer({
   models,
   commands,
   agents,
+  pageMcps,
+  workspaceMcps,
   selectedModelKey,
   isBusy,
   disabled,
@@ -45,6 +56,10 @@ export function Composer({
   onAttachFile,
   onRemoveFile,
   onSelectModel,
+  onTogglePageMcp,
+  onConnectWorkspaceMcp,
+  onDisconnectWorkspaceMcp,
+  onOpenCustomizations,
   onSend,
   onAbort,
 }: ComposerProps) {
@@ -261,6 +276,15 @@ export function Composer({
               selectedModelKey={selectedModelKey}
               disabled={disabled}
               onSelectModel={onSelectModel}
+            />
+
+            <McpStatusPicker
+              pageMcps={pageMcps}
+              workspaceMcps={workspaceMcps}
+              onTogglePageMcp={onTogglePageMcp}
+              onConnectWorkspaceMcp={onConnectWorkspaceMcp}
+              onDisconnectWorkspaceMcp={onDisconnectWorkspaceMcp}
+              onOpenCustomizations={onOpenCustomizations}
             />
           </div>
 

@@ -9,6 +9,7 @@ import type {
   OpenCodeProjectItem,
   OpenCodeSessionItem,
   OpenCodeSkillItem,
+  PageMcpItem,
 } from '../../electron/types';
 import { Composer } from './components/Composer';
 import { MessageList } from './components/MessageList';
@@ -40,6 +41,7 @@ export default function SidebarApp() {
   const [skills, setSkills] = useState<OpenCodeSkillItem[]>([]);
   const [agents, setAgents] = useState<OpenCodeAgentItem[]>([]);
   const [mcpItems, setMcpItems] = useState<OpenCodeMcpItem[]>([]);
+  const [pageMcps, setPageMcps] = useState<PageMcpItem[]>([]);
   const [pendingPermission, setPendingPermission] = useState<OpenCodePermissionItem | null>(
     null,
   );
@@ -61,13 +63,15 @@ export default function SidebarApp() {
   }, []);
 
   const refreshMcp = useCallback(async (directory?: string) => {
-    const [status, cmdList, skillList, agentList] = await Promise.all([
+    const [status, pageList, cmdList, skillList, agentList] = await Promise.all([
       window.opencodeAPI.getMcpStatus(directory),
+      window.opencodeAPI.listPageMcps(),
       window.opencodeAPI.listCommands(directory),
       window.opencodeAPI.listSkills(directory),
       window.opencodeAPI.listAgents(directory),
     ]);
     setMcpItems(status);
+    setPageMcps(pageList);
     setCommands(cmdList);
     setSkills(skillList);
     setAgents(agentList);
@@ -129,6 +133,9 @@ export default function SidebarApp() {
   }, [loadMessages, loadSessions, refreshMcp]);
 
   useEffect(() => {
+    const unsubPageMcps = window.opencodeAPI.onPageMcpsUpdated((items) => {
+      setPageMcps(items);
+    });
     const unsub = window.opencodeAPI.onEvent((ev) => {
       if (ev.directory !== activeProjectDir) return;
 
@@ -157,7 +164,10 @@ export default function SidebarApp() {
         void refreshMcp(activeProjectDir);
       }
     });
-    return unsub;
+    return () => {
+      unsubPageMcps();
+      unsub();
+    };
   }, [activeProjectDir, activeSessionId, loadMessages, loadSessions, refreshMcp]);
 
   useEffect(() => {
@@ -364,6 +374,10 @@ export default function SidebarApp() {
             models={models}
             commands={commands}
             agents={agents}
+            pageMcps={pageMcps}
+            workspaceMcps={mcpItems.filter(
+              (m) => !pageMcps.some((p) => p.uniqueName === m.name),
+            )}
             selectedModelKey={selectedModelKey}
             isBusy={isBusy}
             disabled={!readyState.ready || !activeProjectDir}
@@ -388,6 +402,20 @@ export default function SidebarApp() {
               setSelectedModelKey(key);
               localStorage.setItem(MODEL_STORAGE_KEY, key);
             }}
+            onTogglePageMcp={(tabId, enabled) =>
+              void window.opencodeAPI.togglePageMcp(tabId, enabled)
+            }
+            onConnectWorkspaceMcp={(name) =>
+              void window.opencodeAPI
+                .connectMcp(name, activeProjectDir)
+                .then(() => refreshMcp(activeProjectDir))
+            }
+            onDisconnectWorkspaceMcp={(name) =>
+              void window.opencodeAPI
+                .disconnectMcp(name, activeProjectDir)
+                .then(() => refreshMcp(activeProjectDir))
+            }
+            onOpenCustomizations={() => setViewMode('customizations')}
             onSend={() => void handleSend()}
             onAbort={() => {
               if (activeProjectDir && activeSessionId) {
@@ -399,84 +427,124 @@ export default function SidebarApp() {
         </>
       )}
 
-      {viewMode === 'customizations' && (
-        <div className="subview">
-          <div className="subview-header">
-            <span className="subview-title">MCP Servers</span>
-            <button
-              type="button"
-              className="small-btn"
-              onClick={() => void refreshMcp(activeProjectDir)}
-            >
-              Refresh
-            </button>
-          </div>
-          {mcpItems.length === 0 ? (
-            <div className="card" style={{ color: 'var(--sb-muted)' }}>
-              No MCP servers configured for this workspace.
+      {viewMode === 'customizations' && (() => {
+        const pageMcpNames = new Set(pageMcps.map((p) => p.uniqueName));
+        const workspaceMcps = mcpItems.filter((m) => !pageMcpNames.has(m.name));
+        return (
+          <div className="subview">
+            <div className="subview-header">
+              <span className="subview-title">Page MCP Servers (Ephemeral)</span>
+              <button
+                type="button"
+                className="small-btn"
+                onClick={() => void refreshMcp(activeProjectDir)}
+              >
+                Refresh
+              </button>
             </div>
-          ) : (
-            mcpItems.map((mcp) => (
-              <div key={mcp.name} className="card">
-                <div className="mcp-row">
-                  <strong>{mcp.name}</strong>
-                  <span className={`badge ${mcp.status}`}>{mcp.status}</span>
-                </div>
-                {mcp.error && (
-                  <span style={{ fontSize: 11, color: '#ff9496' }}>{mcp.error}</span>
-                )}
-                <div style={{ display: 'flex', gap: 6 }}>
-                  <button
-                    type="button"
-                    className="small-btn"
-                    onClick={() =>
-                      void window.opencodeAPI
-                        .connectMcp(mcp.name, activeProjectDir)
-                        .then(() => refreshMcp(activeProjectDir))
-                    }
-                  >
-                    Connect
-                  </button>
-                  <button
-                    type="button"
-                    className="small-btn"
-                    onClick={() =>
-                      void window.opencodeAPI
-                        .disconnectMcp(mcp.name, activeProjectDir)
-                        .then(() => refreshMcp(activeProjectDir))
-                    }
-                  >
-                    Disconnect
-                  </button>
-                </div>
+            {pageMcps.length === 0 ? (
+              <div className="card" style={{ color: 'var(--sb-muted)' }}>
+                No open tab has registered a page MCP server.
               </div>
-            ))
-          )}
+            ) : (
+              pageMcps.map((pm) => (
+                <div key={pm.tabId} className="card">
+                  <div className="mcp-row">
+                    <strong>{pm.displayName}</strong>
+                    <span className={`badge ${pm.status}`}>{pm.status}</span>
+                  </div>
+                  <div style={{ fontSize: 11, color: 'var(--sb-muted)' }}>
+                    Tab: {pm.pageTitle} ({pm.tabId})
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                    <span style={{ fontSize: 11, color: 'var(--sb-muted)' }}>
+                      {pm.enabled ? 'Active' : 'Disabled'}
+                    </span>
+                    <label className="mcp-switch">
+                      <input
+                        type="checkbox"
+                        checked={pm.enabled}
+                        onChange={(e) =>
+                          void window.opencodeAPI.togglePageMcp(pm.tabId, e.target.checked)
+                        }
+                      />
+                      <span className="mcp-slider" />
+                    </label>
+                  </div>
+                </div>
+              ))
+            )}
 
-          <div className="subview-header" style={{ marginTop: 8 }}>
-            <span className="subview-title">Skills ({skills.length})</span>
-          </div>
-          {skills.length === 0 ? (
-            <div className="card" style={{ color: 'var(--sb-muted)' }}>
-              No skills found for this workspace.
+            <div className="subview-header" style={{ marginTop: 8 }}>
+              <span className="subview-title">Workspace MCP Servers</span>
             </div>
-          ) : (
-            skills.map((skill) => (
-              <div key={skill.name} className="card">
-                <div className="mcp-row">
-                  <strong>/{skill.name}</strong>
-                  <span className="badge">skill</span>
-                </div>
-                {skill.description && (
-                  <span style={{ fontSize: 12, color: 'var(--sb-muted)' }}>
-                    {skill.description}
-                  </span>
-                )}
+            {workspaceMcps.length === 0 ? (
+              <div className="card" style={{ color: 'var(--sb-muted)' }}>
+                No persistent MCP servers configured for this workspace.
               </div>
-            ))
-          )}
-        </div>
-      )}
+            ) : (
+              workspaceMcps.map((mcp) => (
+                <div key={mcp.name} className="card">
+                  <div className="mcp-row">
+                    <strong>{mcp.name}</strong>
+                    <span className={`badge ${mcp.status}`}>{mcp.status}</span>
+                  </div>
+                  {mcp.error && (
+                    <span style={{ fontSize: 11, color: '#ff9496' }}>{mcp.error}</span>
+                  )}
+                  <div style={{ display: 'flex', gap: 6 }}>
+                    <button
+                      type="button"
+                      className="small-btn"
+                      onClick={() =>
+                        void window.opencodeAPI
+                          .connectMcp(mcp.name, activeProjectDir)
+                          .then(() => refreshMcp(activeProjectDir))
+                      }
+                    >
+                      Connect
+                    </button>
+                    <button
+                      type="button"
+                      className="small-btn"
+                      onClick={() =>
+                        void window.opencodeAPI
+                          .disconnectMcp(mcp.name, activeProjectDir)
+                          .then(() => refreshMcp(activeProjectDir))
+                      }
+                    >
+                      Disconnect
+                    </button>
+                  </div>
+                </div>
+              ))
+            )}
+
+            <div className="subview-header" style={{ marginTop: 8 }}>
+              <span className="subview-title">Skills ({skills.length})</span>
+            </div>
+            {skills.length === 0 ? (
+              <div className="card" style={{ color: 'var(--sb-muted)' }}>
+                No skills found for this workspace.
+              </div>
+            ) : (
+              skills.map((skill) => (
+                <div key={skill.name} className="card">
+                  <div className="mcp-row">
+                    <strong>/{skill.name}</strong>
+                    <span className="badge">skill</span>
+                  </div>
+                  {skill.description && (
+                    <span style={{ fontSize: 12, color: 'var(--sb-muted)' }}>
+                      {skill.description}
+                    </span>
+                  )}
+                </div>
+              ))
+            )}
+          </div>
+        );
+      })()}
 
       {viewMode === 'settings' && (
         <div className="subview">
@@ -514,7 +582,9 @@ export default function SidebarApp() {
         onSelectSession={(dir, id) => {
           setActiveProjectDir(dir);
           setActiveSessionId(id);
+          void window.opencodeAPI.subscribeDirectory(dir);
           void loadMessages(dir, id);
+          void refreshMcp(dir);
         }}
         onDeleteSession={(dir, id) => void handleDeleteSession(dir, id)}
       />

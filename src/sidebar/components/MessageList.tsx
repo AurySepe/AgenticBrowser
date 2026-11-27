@@ -97,7 +97,10 @@ function AssistantPart({
   }
 
   if (part.type === 'tool') {
-    const label = part.toolTitle || part.toolName || 'Tool';
+    const rawName = part.toolName || 'Tool';
+    const pageMatch = rawName.match(/^(.+?)__(tab-\d+)_(.+)$/);
+    const isPageTool = Boolean(pageMatch);
+    const displayName = pageMatch ? pageMatch[3] : part.toolTitle || rawName;
     return (
       <div className="step-box">
         <button
@@ -105,12 +108,37 @@ function AssistantPart({
           className="step-summary"
           onClick={() => setExpanded((prev) => !prev)}
         >
-          <span>🔧 {label}</span>
+          <span className="step-label-row">
+            {isPageTool && <span className="step-badge page">Page</span>}
+            <span>🔧 {displayName}</span>
+          </span>
           <span>{part.toolStatus ?? 'done'}</span>
         </button>
         {expanded && (
           <div className="step-body">
-            Tool: {part.toolName} ({part.toolStatus})
+            {pageMatch && (
+              <div className="step-meta">
+                {pageMatch[1]} · {pageMatch[2]}
+              </div>
+            )}
+            <div className="step-io-label">Input</div>
+            <pre className="step-io-pre">
+              {part.toolInput && Object.keys(part.toolInput).length > 0
+                ? JSON.stringify(part.toolInput, null, 2)
+                : '{}'}
+            </pre>
+            {part.toolOutput !== undefined && (
+              <>
+                <div className="step-io-label">Output</div>
+                <pre className="step-io-pre">{part.toolOutput || '(empty)'}</pre>
+              </>
+            )}
+            {part.toolError !== undefined && (
+              <>
+                <div className="step-io-label error">Error</div>
+                <pre className="step-io-pre error">{part.toolError}</pre>
+              </>
+            )}
           </div>
         )}
       </div>
