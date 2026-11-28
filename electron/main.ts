@@ -158,6 +158,7 @@ function registerIpcHandlers(): void {
   ipcMain.handle('opencode:general-dir', () => opencodeService?.getGeneralDirectory() ?? '');
   ipcMain.handle('opencode:projects-list', () => opencodeService?.listProjects() ?? []);
   ipcMain.handle('opencode:projects-pick', () => opencodeService?.pickProjectDirectory() ?? null);
+  ipcMain.handle('opencode:projects-delete', (_event, dir: string) => opencodeService?.deleteProject(dir));
   ipcMain.handle('opencode:files-pick', (_event, dir: string) => opencodeService?.pickFiles(dir) ?? []);
   ipcMain.handle('opencode:sessions-list', (_event, dir: string) => opencodeService?.listSessions(dir) ?? []);
   ipcMain.handle(

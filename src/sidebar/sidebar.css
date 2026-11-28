@@ -1283,3 +1283,117 @@
 .send-btn.stop {
   background: var(--sb-red);
 }
+
+.project-delete-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--sb-muted);
+  font-size: 13px;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.12s ease, background-color 0.12s ease, color 0.12s ease;
+}
+
+.project-row:hover .project-delete-btn {
+  opacity: 0.8;
+}
+
+.project-delete-btn:hover {
+  opacity: 1 !important;
+  color: #ff8e8e;
+  background: rgba(237, 66, 69, 0.16);
+}
+
+.confirm-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.55);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  z-index: 90;
+}
+
+.confirm-dialog {
+  width: 100%;
+  max-width: 320px;
+  background: #1e2025;
+  border: 1px solid var(--sb-border);
+  border-radius: 10px;
+  padding: 16px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.confirm-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--sb-text);
+}
+
+.confirm-body {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--sb-muted);
+}
+
+.confirm-body strong {
+  color: var(--sb-text);
+}
+
+.confirm-path {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 11px;
+  color: var(--sb-muted);
+  background: var(--sb-bg);
+  border: 1px solid var(--sb-border);
+  border-radius: 6px;
+  padding: 6px 8px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.confirm-btn {
+  padding: 6px 12px;
+  border-radius: 6px;
+  border: 1px solid var(--sb-border);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.confirm-btn.cancel {
+  background: var(--sb-surface);
+  color: var(--sb-text);
+}
+
+.confirm-btn.cancel:hover {
+  background: var(--sb-surface-hover);
+}
+
+.confirm-btn.danger {
+  background: #d83c3e;
+  border-color: #d83c3e;
+  color: #ffffff;
+}
+
+.confirm-btn.danger:hover {
+  background: #ed4245;
+}

@@ -19,6 +19,7 @@ interface NavigationDrawerProps {
   onSelectProject: (directory: string) => void;
   onNewChatInProject: (directory: string) => void;
   onAddProject: () => void;
+  onDeleteProject: (directory: string) => void;
   onSelectSession: (directory: string, sessionId: string) => void;
   onDeleteSession: (directory: string, sessionId: string) => void;
 }
@@ -39,10 +40,14 @@ export function NavigationDrawer({
   onSelectProject,
   onNewChatInProject,
   onAddProject,
+  onDeleteProject,
   onSelectSession,
   onDeleteSession,
 }: NavigationDrawerProps) {
   const [expandedDirs, setExpandedDirs] = useState<Record<string, boolean>>({});
+  const [pendingDeleteProject, setPendingDeleteProject] = useState<OpenCodeProjectItem | null>(
+    null,
+  );
 
   useEffect(() => {
     if (activeProjectDir) {
@@ -199,6 +204,17 @@ export function NavigationDrawer({
                   >
                     ＋
                   </button>
+                  <button
+                    type="button"
+                    className="project-delete-btn"
+                    title={`Remove project ${proj.name}`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setPendingDeleteProject(proj);
+                    }}
+                  >
+                    ×
+                  </button>
                 </span>
               </div>
               {isExpanded &&
@@ -251,11 +267,60 @@ export function NavigationDrawer({
     </aside>
   );
 
-  if (docked) return panelContent;
+  const confirmDialog = pendingDeleteProject && (
+    <div
+      className="confirm-backdrop"
+      onClick={(e) => {
+        e.stopPropagation();
+        setPendingDeleteProject(null);
+      }}
+    >
+      <div className="confirm-dialog" onClick={(e) => e.stopPropagation()}>
+        <div className="confirm-title">Remove project?</div>
+        <div className="confirm-body">
+          Remove <strong>{pendingDeleteProject.name}</strong> from your project list? Files on disk
+          will not be deleted.
+        </div>
+        <div className="confirm-path" title={pendingDeleteProject.directory}>
+          {pendingDeleteProject.directory}
+        </div>
+        <div className="confirm-actions">
+          <button
+            type="button"
+            className="confirm-btn cancel"
+            onClick={() => setPendingDeleteProject(null)}
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            className="confirm-btn danger"
+            onClick={() => {
+              const targetDir = pendingDeleteProject.directory;
+              setPendingDeleteProject(null);
+              onDeleteProject(targetDir);
+            }}
+          >
+            Remove
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+
+  if (docked) {
+    return (
+      <>
+        {panelContent}
+        {confirmDialog}
+      </>
+    );
+  }
 
   return (
     <div className="drawer-backdrop" onClick={onClose}>
       {panelContent}
+      {confirmDialog}
     </div>
   );
 }

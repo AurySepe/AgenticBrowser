@@ -87,6 +87,8 @@ export class OpenCodeService {
   private host: OpenCodeHost | null = null;
   private initPromise: Promise<OpenCodeHost> | null = null;
   private readonly customProjects = new Map<string, OpenCodeProjectItem>();
+  private readonly hiddenProjects = new Set<string>();
+  private readonly hiddenProjectsPath: string;
   private readonly streamAborts = new Map<string, AbortController>();
   private readonly unconfirmedSessions = new Map<string, string>();
   private readonly generalDir: string;
@@ -103,12 +105,45 @@ export class OpenCodeService {
     this.generalDir = path.join(app.getPath('userData'), 'general-chat');
     fs.mkdirSync(this.generalDir, { recursive: true });
 
+    this.hiddenProjectsPath = path.join(app.getPath('userData'), 'hidden-projects.json');
+    this.loadHiddenProjects();
+
     const cwd = process.cwd();
-    this.customProjects.set(cwd, {
-      id: cwd,
-      name: path.basename(cwd) || cwd,
-      directory: cwd,
-    });
+    if (!this.hiddenProjects.has(cwd)) {
+      this.customProjects.set(cwd, {
+        id: cwd,
+        name: path.basename(cwd) || cwd,
+        directory: cwd,
+      });
+    }
+  }
+
+  private loadHiddenProjects(): void {
+    try {
+      if (!fs.existsSync(this.hiddenProjectsPath)) return;
+      const raw = JSON.parse(fs.readFileSync(this.hiddenProjectsPath, 'utf8'));
+      if (Array.isArray(raw)) {
+        for (const item of raw) {
+          if (typeof item === 'string' && item.trim()) {
+            this.hiddenProjects.add(item);
+          }
+        }
+      }
+    } catch {
+      // Ignore malformed hidden-projects cache
+    }
+  }
+
+  private saveHiddenProjects(): void {
+    try {
+      fs.writeFileSync(
+        this.hiddenProjectsPath,
+        JSON.stringify(Array.from(this.hiddenProjects), null, 2),
+        'utf8',
+      );
+    } catch {
+      // Ignore write failures
+    }
   }
 
   public getGeneralDirectory(): string {
@@ -180,7 +215,7 @@ export class OpenCodeService {
       const res = await client.project.list();
       for (const proj of res.data ?? []) {
         const dir = proj.worktree;
-        if (dir && dir !== '/' && dir !== this.generalDir) {
+        if (dir && dir !== '/' && dir !== this.generalDir && !this.hiddenProjects.has(dir)) {
           merged.set(dir, {
             id: proj.id,
             name: proj.name || path.basename(dir) || dir,
@@ -202,6 +237,9 @@ export class OpenCodeService {
     if (result.canceled || result.filePaths.length === 0) return null;
 
     const dir = result.filePaths[0];
+    if (this.hiddenProjects.delete(dir)) {
+      this.saveHiddenProjects();
+    }
     const item: OpenCodeProjectItem = {
       id: dir,
       name: path.basename(dir) || dir,
@@ -209,6 +247,17 @@ export class OpenCodeService {
     };
     this.customProjects.set(dir, item);
     return item;
+  }
+
+  public async deleteProject(directory: string): Promise<void> {
+    this.customProjects.delete(directory);
+    this.hiddenProjects.add(directory);
+    this.saveHiddenProjects();
+    const controller = this.streamAborts.get(directory);
+    if (controller) {
+      controller.abort();
+      this.streamAborts.delete(directory);
+    }
   }
 
   public async pickFiles(directory: string): Promise<Array<{ path: string; name: string }>> {

@@ -207,6 +207,28 @@ export default function SidebarApp() {
     await handleSelectProject(item.directory);
   };
 
+  const handleDeleteProject = async (directory: string) => {
+    await window.opencodeAPI.deleteProject(directory);
+    const remaining = projects.filter((p) => p.directory !== directory);
+    setProjects(remaining);
+    setSessionsByProject((prev) => {
+      const next = { ...prev };
+      delete next[directory];
+      return next;
+    });
+    if (activeProjectDir === directory) {
+      if (remaining.length > 0) {
+        await handleSelectProject(remaining[0].directory);
+      } else if (generalDir) {
+        await handleNewGeneralChat();
+      } else {
+        setActiveProjectDir('');
+        setActiveSessionId(null);
+        setMessages([]);
+      }
+    }
+  };
+
   const handleNewConversation = () => {
     setActiveSessionId(null);
     setMessages([]);
@@ -395,6 +417,7 @@ export default function SidebarApp() {
           onSelectProject={(dir) => void handleSelectProject(dir)}
           onNewChatInProject={(dir) => void handleNewChatInProject(dir)}
           onAddProject={() => void handleAddProject()}
+          onDeleteProject={(dir) => void handleDeleteProject(dir)}
           onSelectSession={(dir, id) => {
             setActiveProjectDir(dir);
             setActiveSessionId(id);
@@ -749,6 +772,7 @@ export default function SidebarApp() {
           onSelectProject={(dir) => void handleSelectProject(dir)}
           onNewChatInProject={(dir) => void handleNewChatInProject(dir)}
           onAddProject={() => void handleAddProject()}
+          onDeleteProject={(dir) => void handleDeleteProject(dir)}
           onSelectSession={(dir, id) => {
             setActiveProjectDir(dir);
             setActiveSessionId(id);

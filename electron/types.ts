@@ -157,6 +157,7 @@ export interface OpenCodeAPI {
   getGeneralDirectory: () => Promise<string>;
   listProjects: () => Promise<OpenCodeProjectItem[]>;
   pickProjectDirectory: () => Promise<OpenCodeProjectItem | null>;
+  deleteProject: (directory: string) => Promise<void>;
   pickFiles: (directory: string) => Promise<Array<{ path: string; name: string }>>;
   listSessions: (directory: string) => Promise<OpenCodeSessionItem[]>;
   createSession: (directory: string, title?: string) => Promise<OpenCodeSessionItem>;

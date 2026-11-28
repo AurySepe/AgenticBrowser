@@ -54,6 +54,7 @@ const opencodeAPI: OpenCodeAPI = {
   getGeneralDirectory: () => ipcRenderer.invoke('opencode:general-dir'),
   listProjects: () => ipcRenderer.invoke('opencode:projects-list'),
   pickProjectDirectory: () => ipcRenderer.invoke('opencode:projects-pick'),
+  deleteProject: (directory) => ipcRenderer.invoke('opencode:projects-delete', directory),
   pickFiles: (directory) => ipcRenderer.invoke('opencode:files-pick', directory),
   listSessions: (directory) => ipcRenderer.invoke('opencode:sessions-list', directory),
   createSession: (directory, title) => ipcRenderer.invoke('opencode:sessions-create', directory, title),
