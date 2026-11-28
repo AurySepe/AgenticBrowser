@@ -7,11 +7,17 @@ import type {
   OpenCodeModelOption,
   OpenCodePermissionItem,
   OpenCodeProjectItem,
+  OpenCodeResourceItem,
   OpenCodeSessionItem,
   OpenCodeSkillItem,
   PageMcpItem,
+  PagePromptSignal,
 } from '../../electron/types';
-import { Composer } from './components/Composer';
+import {
+  Composer,
+  type ComposerPendingDraft,
+  type ComposerPendingInsert,
+} from './components/Composer';
 import { MessageList } from './components/MessageList';
 import { NavigationDrawer, type SidebarViewMode } from './components/NavigationDrawer';
 import { SidebarHeader } from './components/SidebarHeader';
@@ -24,6 +30,7 @@ export default function SidebarApp() {
   });
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [viewMode, setViewMode] = useState<SidebarViewMode>('chat');
+  const [paneWidth, setPaneWidth] = useState(() => window.innerWidth);
 
   const [projects, setProjects] = useState<OpenCodeProjectItem[]>([]);
   const [generalDir, setGeneralDir] = useState('');
@@ -40,14 +47,18 @@ export default function SidebarApp() {
   const [commands, setCommands] = useState<OpenCodeCommandItem[]>([]);
   const [skills, setSkills] = useState<OpenCodeSkillItem[]>([]);
   const [agents, setAgents] = useState<OpenCodeAgentItem[]>([]);
+  const [resources, setResources] = useState<OpenCodeResourceItem[]>([]);
   const [mcpItems, setMcpItems] = useState<OpenCodeMcpItem[]>([]);
   const [pageMcps, setPageMcps] = useState<PageMcpItem[]>([]);
   const [pendingPermission, setPendingPermission] = useState<OpenCodePermissionItem | null>(
     null,
   );
+  const [pendingPagePrompt, setPendingPagePrompt] = useState<PagePromptSignal | null>(null);
 
   const [promptText, setPromptText] = useState('');
-  const [attachedFiles, setAttachedFiles] = useState<Array<{ path: string; name: string }>>([]);
+  const [pendingInsert, setPendingInsert] = useState<ComposerPendingInsert | null>(null);
+  const [pendingDraft, setPendingDraft] = useState<ComposerPendingDraft | null>(null);
+  const insertCounterRef = useRef(0);
 
   const isResizingRef = useRef(false);
 
@@ -63,18 +74,20 @@ export default function SidebarApp() {
   }, []);
 
   const refreshMcp = useCallback(async (directory?: string) => {
-    const [status, pageList, cmdList, skillList, agentList] = await Promise.all([
+    const [status, pageList, cmdList, skillList, agentList, resourceList] = await Promise.all([
       window.opencodeAPI.getMcpStatus(directory),
       window.opencodeAPI.listPageMcps(),
       window.opencodeAPI.listCommands(directory),
       window.opencodeAPI.listSkills(directory),
       window.opencodeAPI.listAgents(directory),
+      window.opencodeAPI.listResources(directory),
     ]);
     setMcpItems(status);
     setPageMcps(pageList);
     setCommands(cmdList);
     setSkills(skillList);
     setAgents(agentList);
+    setResources(resourceList);
   }, []);
 
   useEffect(() => {
@@ -170,25 +183,6 @@ export default function SidebarApp() {
     };
   }, [activeProjectDir, activeSessionId, loadMessages, loadSessions, refreshMcp]);
 
-  useEffect(() => {
-    const handleMouseMove = (e: MouseEvent) => {
-      if (!isResizingRef.current) return;
-      const newWidth = window.innerWidth - e.clientX;
-      if (newWidth >= 280) {
-        void window.browserAPI.setSidebarWidth(newWidth);
-      }
-    };
-    const handleMouseUp = () => {
-      isResizingRef.current = false;
-    };
-    window.addEventListener('mousemove', handleMouseMove);
-    window.addEventListener('mouseup', handleMouseUp);
-    return () => {
-      window.removeEventListener('mousemove', handleMouseMove);
-      window.removeEventListener('mouseup', handleMouseUp);
-    };
-  }, []);
-
   const handleSelectProject = async (directory: string) => {
     setActiveProjectDir(directory);
     await window.opencodeAPI.subscribeDirectory(directory);
@@ -251,46 +245,105 @@ export default function SidebarApp() {
     }
   };
 
-  const handleSend = async () => {
-    if (!activeProjectDir) return;
-    const textToSend = promptText;
-    const filesToSend = attachedFiles;
+  const executePrompt = useCallback(
+    async (opts: {
+      text: string;
+      files: Array<{ path: string; name: string }>;
+      resourcesToSend: OpenCodeResourceItem[];
+      forceNewChat?: boolean;
+    }) => {
+      if (!activeProjectDir) return;
+      let targetSessionId = opts.forceNewChat ? null : activeSessionId;
+      if (!targetSessionId) {
+        const created = await window.opencodeAPI.createSession(activeProjectDir);
+        targetSessionId = created.id;
+        setActiveSessionId(targetSessionId);
+        if (opts.forceNewChat) {
+          setMessages([]);
+        }
+      }
 
-    let targetSessionId = activeSessionId;
-    if (!targetSessionId) {
-      const created = await window.opencodeAPI.createSession(activeProjectDir);
-      targetSessionId = created.id;
-      setActiveSessionId(targetSessionId);
-    }
+      const [providerID, modelID] = selectedModelKey.split('::');
+      const model = providerID && modelID ? { providerID, modelID } : undefined;
 
-    const [providerID, modelID] = selectedModelKey.split('::');
-    const model = providerID && modelID ? { providerID, modelID } : undefined;
+      setIsBusy(true);
 
-    setPromptText('');
-    setAttachedFiles([]);
-    setIsBusy(true);
+      const trimmed = opts.text.trim();
+      const cmdMatch = trimmed.match(/^\/([^\s]+)(?:\s+([\s\S]*))?$/);
+      if (cmdMatch && commands.some((c) => c.name === cmdMatch[1])) {
+        await window.opencodeAPI.runCommand({
+          directory: activeProjectDir,
+          sessionID: targetSessionId,
+          command: cmdMatch[1],
+          args: cmdMatch[2] ?? '',
+          model,
+        });
+        return;
+      }
 
-    const trimmed = textToSend.trim();
-    const cmdMatch = trimmed.match(/^\/([^\s]+)(?:\s+([\s\S]*))?$/);
-    if (cmdMatch && commands.some((c) => c.name === cmdMatch[1])) {
-      await window.opencodeAPI.runCommand({
+      await window.opencodeAPI.sendPrompt({
         directory: activeProjectDir,
         sessionID: targetSessionId,
-        command: cmdMatch[1],
-        args: cmdMatch[2] ?? '',
+        text: opts.text,
+        files: opts.files,
+        resources: opts.resourcesToSend,
         model,
       });
-      return;
-    }
+    },
+    [activeProjectDir, activeSessionId, commands, selectedModelKey],
+  );
 
-    await window.opencodeAPI.sendPrompt({
-      directory: activeProjectDir,
-      sessionID: targetSessionId,
-      text: textToSend,
-      files: filesToSend,
-      model,
+  useEffect(() => {
+    const unsubAttach = window.opencodeAPI.onAttachResource((res) => {
+      setViewMode('chat');
+      setPendingInsert({
+        id: ++insertCounterRef.current,
+        kind: 'resource',
+        resource: res,
+      });
     });
-  };
+    const unsubSignal = window.opencodeAPI.onPromptSignal((signal) => {
+      setViewMode('chat');
+      const incomingResources = signal.resources ?? [];
+      if (signal.mode === 'draft') {
+        if (signal.newChat) {
+          setActiveSessionId(null);
+          setMessages([]);
+        }
+        setPendingDraft({
+          id: ++insertCounterRef.current,
+          text: signal.text,
+          resources: incomingResources,
+        });
+        return;
+      }
+
+      if (signal.mode === 'send' && readyState.ready && activeProjectDir) {
+        if (signal.requiresApproval) {
+          setPendingPagePrompt(signal);
+          return;
+        }
+        void executePrompt({
+          text: signal.text,
+          files: [],
+          resourcesToSend: incomingResources,
+          forceNewChat: signal.newChat,
+        });
+      }
+    });
+    return () => {
+      unsubAttach();
+      unsubSignal();
+    };
+  }, [activeProjectDir, executePrompt, readyState.ready]);
+
+  useEffect(() => {
+    const handleWindowResize = () => setPaneWidth(window.innerWidth);
+    window.addEventListener('resize', handleWindowResize);
+    return () => window.removeEventListener('resize', handleWindowResize);
+  }, []);
+
+  const isDesktopLayout = paneWidth >= 780;
 
   const activeTitle = useMemo(() => {
     if (viewMode === 'customizations') return 'Customizations (MCP)';
@@ -302,20 +355,64 @@ export default function SidebarApp() {
   }, [activeProjectDir, activeSessionId, sessionsByProject, viewMode]);
 
   return (
-    <div className="sidebar-root">
+    <div className={`sidebar-root ${isDesktopLayout ? 'desktop-mode' : ''}`}>
       <div
         className="resize-handle"
-        onMouseDown={() => {
+        onPointerDown={(e) => {
           isResizingRef.current = true;
+          e.currentTarget.setPointerCapture(e.pointerId);
+        }}
+        onPointerMove={(e) => {
+          if (!isResizingRef.current) return;
+          void window.browserAPI.resizeSidebarToScreenX(e.screenX);
+        }}
+        onPointerUp={(e) => {
+          isResizingRef.current = false;
+          if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+            e.currentTarget.releasePointerCapture(e.pointerId);
+          }
+        }}
+        onPointerCancel={() => {
+          isResizingRef.current = false;
         }}
         title="Drag to resize"
       />
 
-      <SidebarHeader
-        title={activeTitle}
-        onOpenDrawer={() => setDrawerOpen(true)}
-        onNewChat={handleNewConversation}
-      />
+      {isDesktopLayout && (
+        <NavigationDrawer
+          isOpen={drawerOpen}
+          docked
+          viewMode={viewMode}
+          generalDir={generalDir}
+          projects={projects}
+          activeProjectDir={activeProjectDir}
+          sessionsByProject={sessionsByProject}
+          activeSessionId={activeSessionId}
+          onClose={() => setDrawerOpen(false)}
+          onNewConversation={handleNewConversation}
+          onNewGeneralChat={() => void handleNewGeneralChat()}
+          onSelectViewMode={setViewMode}
+          onSelectProject={(dir) => void handleSelectProject(dir)}
+          onNewChatInProject={(dir) => void handleNewChatInProject(dir)}
+          onAddProject={() => void handleAddProject()}
+          onSelectSession={(dir, id) => {
+            setActiveProjectDir(dir);
+            setActiveSessionId(id);
+            void window.opencodeAPI.subscribeDirectory(dir);
+            void loadMessages(dir, id);
+            void refreshMcp(dir);
+          }}
+          onDeleteSession={(dir, id) => void handleDeleteSession(dir, id)}
+        />
+      )}
+
+      <div className="agent-main-col">
+        <SidebarHeader
+          title={activeTitle}
+          showDrawerButton={!isDesktopLayout}
+          onOpenDrawer={() => setDrawerOpen(true)}
+          onNewChat={handleNewConversation}
+        />
 
       {!readyState.ready && (
         <div className={`sb-status-banner ${readyState.error ? 'error' : ''}`}>
@@ -328,6 +425,69 @@ export default function SidebarApp() {
       {viewMode === 'chat' && (
         <>
           <MessageList messages={messages} isBusy={isBusy} />
+
+          {pendingPagePrompt && (
+            <div className="permission-card">
+              <div style={{ fontSize: 12 }}>
+                Page requests to run prompt:
+              </div>
+              <div
+                style={{
+                  fontSize: 11,
+                  color: 'var(--sb-muted)',
+                  maxHeight: 54,
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                }}
+              >
+                {pendingPagePrompt.text}
+              </div>
+              <div className="permission-actions">
+                <button
+                  type="button"
+                  className="small-btn"
+                  onClick={() => {
+                    const sig = pendingPagePrompt;
+                    setPendingPagePrompt(null);
+                    void executePrompt({
+                      text: sig.text,
+                      files: [],
+                      resourcesToSend: sig.resources ?? [],
+                      forceNewChat: sig.newChat,
+                    });
+                  }}
+                >
+                  Allow once
+                </button>
+                <button
+                  type="button"
+                  className="small-btn"
+                  onClick={() => {
+                    const sig = pendingPagePrompt;
+                    setPendingPagePrompt(null);
+                    if (sig.originKey) {
+                      void window.opencodeAPI.authorizePagePromptOrigin(sig.originKey);
+                    }
+                    void executePrompt({
+                      text: sig.text,
+                      files: [],
+                      resourcesToSend: sig.resources ?? [],
+                      forceNewChat: sig.newChat,
+                    });
+                  }}
+                >
+                  Always for this page
+                </button>
+                <button
+                  type="button"
+                  className="small-btn"
+                  onClick={() => setPendingPagePrompt(null)}
+                >
+                  Deny
+                </button>
+              </div>
+            </div>
+          )}
 
           {pendingPermission && (
             <div className="permission-card">
@@ -370,10 +530,12 @@ export default function SidebarApp() {
           <Composer
             text={promptText}
             activeProjectDir={activeProjectDir}
-            attachedFiles={attachedFiles}
+            pendingInsert={pendingInsert}
+            pendingDraft={pendingDraft}
             models={models}
             commands={commands}
             agents={agents}
+            resources={resources}
             pageMcps={pageMcps}
             workspaceMcps={mcpItems.filter(
               (m) => !pageMcps.some((p) => p.uniqueName === m.name),
@@ -382,22 +544,20 @@ export default function SidebarApp() {
             isBusy={isBusy}
             disabled={!readyState.ready || !activeProjectDir}
             onTextChange={setPromptText}
+            onConsumePendingInsert={() => setPendingInsert(null)}
+            onConsumePendingDraft={() => setPendingDraft(null)}
             onPickFiles={() => {
               if (!activeProjectDir) return;
               void window.opencodeAPI.pickFiles(activeProjectDir).then((picked) => {
                 if (picked.length > 0) {
-                  setAttachedFiles((prev) => [...prev, ...picked]);
+                  setPendingInsert({
+                    id: ++insertCounterRef.current,
+                    kind: 'file',
+                    file: picked[0],
+                  });
                 }
               });
             }}
-            onAttachFile={(file) =>
-              setAttachedFiles((prev) =>
-                prev.some((f) => f.path === file.path) ? prev : [...prev, file],
-              )
-            }
-            onRemoveFile={(filePath) =>
-              setAttachedFiles((prev) => prev.filter((f) => f.path !== filePath))
-            }
             onSelectModel={(key) => {
               setSelectedModelKey(key);
               localStorage.setItem(MODEL_STORAGE_KEY, key);
@@ -416,7 +576,14 @@ export default function SidebarApp() {
                 .then(() => refreshMcp(activeProjectDir))
             }
             onOpenCustomizations={() => setViewMode('customizations')}
-            onSend={() => void handleSend()}
+            onSendPayload={(payload) => {
+              setPromptText('');
+              void executePrompt({
+                text: payload.text,
+                files: payload.files,
+                resourcesToSend: payload.resources,
+              });
+            }}
             onAbort={() => {
               if (activeProjectDir && activeSessionId) {
                 void window.opencodeAPI.abortSession(activeProjectDir, activeSessionId);
@@ -564,30 +731,34 @@ export default function SidebarApp() {
         </div>
       )}
 
-      <NavigationDrawer
-        isOpen={drawerOpen}
-        viewMode={viewMode}
-        generalDir={generalDir}
-        projects={projects}
-        activeProjectDir={activeProjectDir}
-        sessionsByProject={sessionsByProject}
-        activeSessionId={activeSessionId}
-        onClose={() => setDrawerOpen(false)}
-        onNewConversation={handleNewConversation}
-        onNewGeneralChat={() => void handleNewGeneralChat()}
-        onSelectViewMode={setViewMode}
-        onSelectProject={(dir) => void handleSelectProject(dir)}
-        onNewChatInProject={(dir) => void handleNewChatInProject(dir)}
-        onAddProject={() => void handleAddProject()}
-        onSelectSession={(dir, id) => {
-          setActiveProjectDir(dir);
-          setActiveSessionId(id);
-          void window.opencodeAPI.subscribeDirectory(dir);
-          void loadMessages(dir, id);
-          void refreshMcp(dir);
-        }}
-        onDeleteSession={(dir, id) => void handleDeleteSession(dir, id)}
-      />
+      </div>
+
+      {!isDesktopLayout && (
+        <NavigationDrawer
+          isOpen={drawerOpen}
+          viewMode={viewMode}
+          generalDir={generalDir}
+          projects={projects}
+          activeProjectDir={activeProjectDir}
+          sessionsByProject={sessionsByProject}
+          activeSessionId={activeSessionId}
+          onClose={() => setDrawerOpen(false)}
+          onNewConversation={handleNewConversation}
+          onNewGeneralChat={() => void handleNewGeneralChat()}
+          onSelectViewMode={setViewMode}
+          onSelectProject={(dir) => void handleSelectProject(dir)}
+          onNewChatInProject={(dir) => void handleNewChatInProject(dir)}
+          onAddProject={() => void handleAddProject()}
+          onSelectSession={(dir, id) => {
+            setActiveProjectDir(dir);
+            setActiveSessionId(id);
+            void window.opencodeAPI.subscribeDirectory(dir);
+            void loadMessages(dir, id);
+            void refreshMcp(dir);
+          }}
+          onDeleteSession={(dir, id) => void handleDeleteSession(dir, id)}
+        />
+      )}
     </div>
   );
 }

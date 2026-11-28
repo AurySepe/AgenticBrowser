@@ -13,6 +13,7 @@ export default defineConfig({
   build: {
     rollupOptions: {
       input: {
+        titlebar: path.resolve(__dirname, 'titlebar.html'),
         main: path.resolve(__dirname, 'index.html'),
         sidebar: path.resolve(__dirname, 'sidebar.html'),
       },

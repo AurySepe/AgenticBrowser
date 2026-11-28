@@ -36,12 +36,27 @@ export function MessageList({ messages, isBusy }: MessageListProps) {
       {messages.map((msg) => {
         if (msg.role === 'user') {
           const text = msg.parts
-            .filter((p) => p.type === 'text' && p.text)
+            .filter((p) => p.type === 'text' && p.text && !p.synthetic)
             .map((p) => p.text)
             .join('\n');
+          const attachments = msg.parts.filter((p) => p.type === 'file');
           return (
             <div key={msg.id} className="msg-user">
-              {text || '(Message with attachments)'}
+              {attachments.length > 0 && (
+                <div className="msg-user-attachments">
+                  {attachments.map((att) => (
+                    <span
+                      key={att.id}
+                      className={`file-chip ${att.resourceUri ? 'resource-chip' : ''}`}
+                      title={att.resourceUri || att.fileName}
+                    >
+                      <span>{att.resourceUri ? `📄 ${att.fileName}` : `📎 ${att.fileName}`}</span>
+                    </span>
+                  ))}
+                </div>
+              )}
+              {text && <div>{text}</div>}
+              {!text && attachments.length === 0 && <div>(Message)</div>}
             </div>
           );
         }

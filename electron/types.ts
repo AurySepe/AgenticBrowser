@@ -26,7 +26,9 @@ export interface TabsSnapshot {
 }
 
 export interface SidebarLayoutState {
+  isBrowserOpen: boolean;
   isOpen: boolean;
+  splitRatio: number;
   width: number;
 }
 
@@ -75,10 +77,31 @@ export interface OpenCodeAgentItem {
   mode: string;
 }
 
+export interface OpenCodeResourceItem {
+  uri: string;
+  name: string;
+  description?: string;
+  mimeType?: string;
+  clientName: string;
+  inlineText?: string;
+}
+
+export interface PagePromptSignal {
+  mode: 'draft' | 'send';
+  text: string;
+  newChat?: boolean;
+  resources?: OpenCodeResourceItem[];
+  requiresApproval?: boolean;
+  originKey?: string;
+}
+
 export interface OpenCodePartView {
   id: string;
-  type: 'text' | 'reasoning' | 'tool' | 'other';
+  type: 'text' | 'reasoning' | 'tool' | 'file' | 'other';
   text?: string;
+  synthetic?: boolean;
+  fileName?: string;
+  resourceUri?: string;
   toolName?: string;
   toolStatus?: string;
   toolTitle?: string;
@@ -122,8 +145,10 @@ export interface BrowserAPI {
   onFocusUrlBar: (callback: () => void) => () => void;
 
   getSidebarState: () => Promise<SidebarLayoutState>;
+  toggleBrowser: () => Promise<SidebarLayoutState>;
   toggleSidebar: () => Promise<SidebarLayoutState>;
   setSidebarWidth: (width: number) => Promise<SidebarLayoutState>;
+  resizeSidebarToScreenX: (screenX: number) => Promise<SidebarLayoutState>;
   onSidebarUpdated: (callback: (state: SidebarLayoutState) => void) => () => void;
 }
 
@@ -142,6 +167,7 @@ export interface OpenCodeAPI {
     sessionID: string;
     text: string;
     files?: Array<{ path: string; name: string }>;
+    resources?: OpenCodeResourceItem[];
     model?: { providerID: string; modelID: string };
   }) => Promise<void>;
   runCommand: (params: {
@@ -159,6 +185,7 @@ export interface OpenCodeAPI {
   listCommands: (directory?: string) => Promise<OpenCodeCommandItem[]>;
   listSkills: (directory?: string) => Promise<OpenCodeSkillItem[]>;
   listAgents: (directory?: string) => Promise<OpenCodeAgentItem[]>;
+  listResources: (directory?: string) => Promise<OpenCodeResourceItem[]>;
   findFiles: (directory: string, query: string) => Promise<string[]>;
   getMcpStatus: (directory?: string) => Promise<OpenCodeMcpItem[]>;
   listPageMcps: () => Promise<PageMcpItem[]>;
@@ -173,4 +200,7 @@ export interface OpenCodeAPI {
   }) => Promise<void>;
   subscribeDirectory: (directory: string) => Promise<void>;
   onEvent: (callback: (event: OpenCodeStreamEvent) => void) => () => void;
+  onAttachResource: (callback: (resource: OpenCodeResourceItem) => void) => () => void;
+  onPromptSignal: (callback: (signal: PagePromptSignal) => void) => () => void;
+  authorizePagePromptOrigin: (originKey: string) => Promise<void>;
 }

@@ -44,6 +44,11 @@
         background: #252932;
         margin: 14px 0;
       }
+      .actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+      }
       button {
         padding: 8px 14px;
         border: none;
@@ -52,6 +57,9 @@
         color: #fff;
         font-size: 13px;
         cursor: pointer;
+      }
+      button.secondary {
+        background: #2c313c;
       }
       pre {
         margin-top: 16px;
@@ -70,7 +78,12 @@
       <h1 style="margin: 14px 0 6px;">Page-Embedded MCP Server Demo</h1>
       <div id="banner" class="banner">Ready for agent tool calls.</div>
       <div class="counter" id="counter">0</div>
-      <button id="incBtn" type="button">Increment locally (+1)</button>
+      <div class="actions">
+        <button id="incBtn" type="button">Increment locally (+1)</button>
+        <button id="attachBtn" type="button" class="secondary">Attach state to Chat</button>
+        <button id="draftBtn" type="button" class="secondary">Draft prompt</button>
+        <button id="sendBtn" type="button">Ask AI to double counter</button>
+      </div>
       <pre id="log"></pre>
     </div>
 
@@ -85,10 +98,44 @@
         logEl.textContent = `[${new Date().toLocaleTimeString()}] ${line}\n` + logEl.textContent;
       }
 
+      function getCurrentStateResource() {
+        return {
+          uri: 'demo://counter/state',
+          name: 'Counter State',
+          mimeType: 'application/json',
+          text: JSON.stringify({ counter, banner: bannerEl.textContent }, null, 2),
+        };
+      }
+
       document.getElementById('incBtn').addEventListener('click', () => {
         counter += 1;
         counterEl.textContent = String(counter);
         log('Local click -> counter = ' + counter);
+      });
+
+      document.getElementById('attachBtn').addEventListener('click', () => {
+        if (!window.agenticMcp) return;
+        window.agenticMcp.attachResource(getCurrentStateResource());
+        log('-> attachResource(demo://counter/state)');
+      });
+
+      document.getElementById('draftBtn').addEventListener('click', () => {
+        if (!window.agenticMcp) return;
+        window.agenticMcp.draftPrompt({
+          text: 'Analyze the attached counter state and suggest a new banner message.',
+          resources: [getCurrentStateResource()],
+        });
+        log('-> draftPrompt(...)');
+      });
+
+      document.getElementById('sendBtn').addEventListener('click', () => {
+        if (!window.agenticMcp) return;
+        const targetAmount = Math.max(1, counter);
+        window.agenticMcp.sendPrompt({
+          text: `Increment the counter by ${targetAmount} using the page MCP tool and update the banner to "Doubled!".`,
+          resources: [getCurrentStateResource()],
+        });
+        log('-> sendPrompt(...)');
       });
 
       const TOOLS = [
@@ -120,6 +167,15 @@
         },
       ];
 
+      const RESOURCES = [
+        {
+          uri: 'demo://counter/state',
+          name: 'Counter State',
+          description: 'Current counter value and banner text as JSON',
+          mimeType: 'application/json',
+        },
+      ];
+
       if (window.agenticMcp) {
         statusEl.textContent = 'Connected to AgenticBrowser MCP Bridge';
         statusEl.classList.remove('off');
@@ -135,7 +191,7 @@
               id: msg.id,
               result: {
                 protocolVersion: '2024-11-05',
-                capabilities: { tools: {} },
+                capabilities: { tools: {}, resources: {} },
                 serverInfo: { name: 'demo-counter-app', version: '1.0.0' },
               },
             });
@@ -153,6 +209,34 @@
               id: msg.id,
               result: { tools: TOOLS },
             });
+            return;
+          }
+
+          if (msg.method === 'resources/list') {
+            transport.send({
+              jsonrpc: '2.0',
+              id: msg.id,
+              result: { resources: RESOURCES },
+            });
+            return;
+          }
+
+          if (msg.method === 'resources/read') {
+            if (msg.params?.uri === 'demo://counter/state') {
+              transport.send({
+                jsonrpc: '2.0',
+                id: msg.id,
+                result: {
+                  contents: [getCurrentStateResource()],
+                },
+              });
+            } else {
+              transport.send({
+                jsonrpc: '2.0',
+                id: msg.id,
+                error: { code: -32602, message: `Unknown resource: ${msg.params?.uri}` },
+              });
+            }
             return;
           }
 

@@ -2,6 +2,19 @@ import { contextBridge, ipcRenderer } from 'electron';
 
 type MessageHandler = (msg: unknown) => void;
 
+export interface PageResourcePayload {
+  uri: string;
+  name: string;
+  mimeType?: string;
+  text: string;
+}
+
+export interface PagePromptPayload {
+  text: string;
+  newChat?: boolean;
+  resources?: PageResourcePayload[];
+}
+
 let activeHandler: MessageHandler | null = null;
 let isRegistered = false;
 
@@ -31,5 +44,17 @@ contextBridge.exposeInMainWorld('agenticMcp', {
         ipcRenderer.send('page-mcp:unregister');
       },
     };
+  },
+
+  attachResource(resource: PageResourcePayload) {
+    ipcRenderer.send('page-mcp:attach-resource', resource);
+  },
+
+  draftPrompt(payload: PagePromptPayload) {
+    ipcRenderer.send('page-mcp:draft-prompt', payload);
+  },
+
+  sendPrompt(payload: PagePromptPayload) {
+    ipcRenderer.send('page-mcp:send-prompt', payload);
   },
 });

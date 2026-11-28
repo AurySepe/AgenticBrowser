@@ -10,6 +10,7 @@ import type {
   OpenCodeModelOption,
   OpenCodePartView,
   OpenCodeProjectItem,
+  OpenCodeResourceItem,
   OpenCodeSessionItem,
   OpenCodeSkillItem,
 } from './types.js';
@@ -29,7 +30,15 @@ function formatSessionTitle(rawTitle?: string): string {
 
 function mapPart(part: Part): OpenCodePartView {
   if (part.type === 'text') {
-    return { id: part.id, type: 'text', text: part.text };
+    return { id: part.id, type: 'text', text: part.text, synthetic: part.synthetic };
+  }
+  if (part.type === 'file') {
+    return {
+      id: part.id,
+      type: 'file',
+      fileName: part.filename || part.url,
+      resourceUri: part.source?.type === 'resource' ? part.source.uri : undefined,
+    };
   }
   if (part.type === 'reasoning') {
     return { id: part.id, type: 'reasoning', text: part.text };
@@ -82,6 +91,10 @@ export class OpenCodeService {
   private readonly unconfirmedSessions = new Map<string, string>();
   private readonly generalDir: string;
   private onDirectorySubscribed?: (directory: string) => Promise<void>;
+  private resourceReader?: (
+    clientName: string,
+    uri: string,
+  ) => Promise<{ text: string; mimeType?: string } | null>;
 
   constructor(window: BaseWindow, sidebarView: WebContentsView) {
     this.window = window;
@@ -104,6 +117,12 @@ export class OpenCodeService {
 
   public setOnDirectorySubscribed(handler: (directory: string) => Promise<void>): void {
     this.onDirectorySubscribed = handler;
+  }
+
+  public setResourceReader(
+    reader: (clientName: string, uri: string) => Promise<{ text: string; mimeType?: string } | null>,
+  ): void {
+    this.resourceReader = reader;
   }
 
   public getSubscribedDirectories(): string[] {
@@ -248,6 +267,7 @@ export class OpenCodeService {
     sessionID: string;
     text: string;
     files?: Array<{ path: string; name: string }>;
+    resources?: OpenCodeResourceItem[];
     model?: { providerID: string; modelID: string };
   }): Promise<void> {
     const client = await this.getClient();
@@ -255,7 +275,18 @@ export class OpenCodeService {
 
     const parts: Array<
       | { type: 'text'; text: string }
-      | { type: 'file'; mime: string; filename: string; url: string }
+      | {
+          type: 'file';
+          mime: string;
+          filename: string;
+          url: string;
+          source?: {
+            type: 'resource';
+            clientName: string;
+            uri: string;
+            text: { value: string; start: number; end: number };
+          };
+        }
     > = [];
 
     if (params.files?.length) {
@@ -265,6 +296,34 @@ export class OpenCodeService {
           mime: 'text/plain',
           filename: file.name,
           url: `file://${file.path.replace(/\\/g, '/')}`,
+        });
+      }
+    }
+
+    if (params.resources?.length) {
+      for (const res of params.resources) {
+        let content = res.inlineText;
+        let mime = res.mimeType || 'text/plain';
+        if (content === undefined && this.resourceReader) {
+          const loaded = await this.resourceReader(res.clientName, res.uri);
+          if (loaded) {
+            content = loaded.text;
+            if (loaded.mimeType) mime = loaded.mimeType;
+          }
+        }
+        const safeText = content ?? `Resource URI: ${res.uri}`;
+        const encoded = Buffer.from(safeText, 'utf8').toString('base64');
+        parts.push({
+          type: 'file',
+          mime,
+          filename: res.name,
+          url: `data:${mime};base64,${encoded}`,
+          source: {
+            type: 'resource',
+            clientName: res.clientName,
+            uri: res.uri,
+            text: { value: safeText, start: 0, end: safeText.length },
+          },
         });
       }
     }
@@ -352,6 +411,19 @@ export class OpenCodeService {
     const client = await this.getClient();
     const res = await client.find.files({ directory, query, limit: 15 });
     return res.data ?? [];
+  }
+
+  public async listResources(directory?: string): Promise<OpenCodeResourceItem[]> {
+    const client = await this.getClient();
+    const res = await client.experimental.resource.list({ directory });
+    const map = res.data ?? {};
+    return Object.values(map).map((r) => ({
+      uri: r.uri,
+      name: r.name,
+      description: r.description,
+      mimeType: r.mimeType,
+      clientName: r.client,
+    }));
   }
 
   public async abortSession(directory: string, sessionID: string): Promise<void> {

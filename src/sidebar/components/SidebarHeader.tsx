@@ -1,25 +1,29 @@
 interface SidebarHeaderProps {
   title: string;
+  showDrawerButton?: boolean;
   onOpenDrawer: () => void;
   onNewChat: () => void;
 }
 
 export function SidebarHeader({
   title,
+  showDrawerButton = true,
   onOpenDrawer,
   onNewChat,
 }: SidebarHeaderProps) {
   return (
     <header className="sb-header">
       <div className="sb-header-left">
-        <button
-          type="button"
-          className="icon-btn"
-          title="Projects and chats menu"
-          onClick={onOpenDrawer}
-        >
-          <DrawerIcon />
-        </button>
+        {showDrawerButton && (
+          <button
+            type="button"
+            className="icon-btn"
+            title="Projects and chats menu"
+            onClick={onOpenDrawer}
+          >
+            <DrawerIcon />
+          </button>
+        )}
         <span className="sb-title" title={title}>
           {title}
         </span>

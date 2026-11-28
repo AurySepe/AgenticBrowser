@@ -5,6 +5,7 @@ export type SidebarViewMode = 'chat' | 'customizations' | 'settings';
 
 interface NavigationDrawerProps {
   isOpen: boolean;
+  docked?: boolean;
   viewMode: SidebarViewMode;
   generalDir: string;
   projects: OpenCodeProjectItem[];
@@ -24,6 +25,7 @@ interface NavigationDrawerProps {
 
 export function NavigationDrawer({
   isOpen,
+  docked = false,
   viewMode,
   generalDir,
   projects,
@@ -50,7 +52,7 @@ export function NavigationDrawer({
     }
   }, [activeProjectDir]);
 
-  if (!isOpen) return null;
+  if (!docked && !isOpen) return null;
 
   const toggleProject = (directory: string) => {
     setExpandedDirs((prev) => ({
@@ -59,9 +61,12 @@ export function NavigationDrawer({
     }));
   };
 
-  return (
-    <div className="drawer-backdrop" onClick={onClose}>
-      <aside className="drawer-panel" onClick={(e) => e.stopPropagation()}>
+  const panelContent = (
+    <aside
+      className={docked ? 'drawer-panel docked' : 'drawer-panel'}
+      onClick={(e) => e.stopPropagation()}
+    >
+      {!docked && (
         <div className="drawer-top">
           <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--sb-muted)' }}>
             AgenticBrowser
@@ -70,6 +75,7 @@ export function NavigationDrawer({
             ✕
           </button>
         </div>
+      )}
 
         <button
           type="button"
@@ -229,20 +235,27 @@ export function NavigationDrawer({
           );
         })}
 
-        <div className="drawer-footer">
-          <button
-            type="button"
-            className={`drawer-nav-btn ${viewMode === 'settings' ? 'active' : ''}`}
-            onClick={() => {
-              onSelectViewMode('settings');
-              onClose();
-            }}
-          >
-            <span>☰</span>
-            <span>Settings</span>
-          </button>
-        </div>
-      </aside>
+      <div className="drawer-footer">
+        <button
+          type="button"
+          className={`drawer-nav-btn ${viewMode === 'settings' ? 'active' : ''}`}
+          onClick={() => {
+            onSelectViewMode('settings');
+            onClose();
+          }}
+        >
+          <span>☰</span>
+          <span>Settings</span>
+        </button>
+      </div>
+    </aside>
+  );
+
+  if (docked) return panelContent;
+
+  return (
+    <div className="drawer-backdrop" onClick={onClose}>
+      {panelContent}
     </div>
   );
 }

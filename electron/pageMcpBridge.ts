@@ -46,6 +46,11 @@ export class PageMcpBridge {
   private hostAdapter: PageMcpHostAdapter | null = null;
   private onChangeCallback: ((items: PageMcpItem[]) => void) | null = null;
   private readonly inflightOps = new Set<Promise<void>>();
+  private readonly internalPending = new Map<
+    string,
+    { resolve: (msg: unknown) => void; timer: NodeJS.Timeout }
+  >();
+  private internalReqCounter = 0;
 
   public async start(): Promise<void> {
     if (this.server) return;
@@ -100,6 +105,51 @@ export class PageMcpBridge {
     if (meta.title !== undefined) entry.pageTitle = meta.title;
     if (meta.url !== undefined) entry.pageUrl = meta.url;
     this.emitChange();
+  }
+
+  public hasActiveMcpForSender(sender: WebContents): boolean {
+    const tabId = this.tabIdByWebContentsId.get(sender.id);
+    if (!tabId) return false;
+    const entry = this.entriesByTab.get(tabId);
+    return Boolean(entry && entry.enabled);
+  }
+
+  public getEntryNameForSender(sender: WebContents): string {
+    const tabId = this.tabIdByWebContentsId.get(sender.id);
+    if (!tabId) return 'page-app';
+    return this.entriesByTab.get(tabId)?.uniqueName ?? `page__${tabId}`;
+  }
+
+  public async readPageResource(
+    uniqueName: string,
+    uri: string,
+  ): Promise<{ text: string; mimeType?: string } | null> {
+    const entry = Array.from(this.entriesByTab.values()).find(
+      (e) => e.uniqueName === uniqueName && e.enabled && !e.webContents.isDestroyed(),
+    );
+    if (!entry) return null;
+
+    const reqId = `internal-res-${++this.internalReqCounter}`;
+    const response = await new Promise<unknown>((resolve) => {
+      const timer = setTimeout(() => {
+        this.internalPending.delete(reqId);
+        resolve(null);
+      }, 10000);
+      this.internalPending.set(reqId, { resolve, timer });
+      entry.webContents.send('page-mcp:to-page', {
+        jsonrpc: '2.0',
+        id: reqId,
+        method: 'resources/read',
+        params: { uri },
+      });
+    });
+
+    const parsed = response as {
+      result?: { contents?: Array<{ text?: string; mimeType?: string }> };
+    } | null;
+    const first = parsed?.result?.contents?.[0];
+    if (!first || typeof first.text !== 'string') return null;
+    return { text: first.text, mimeType: first.mimeType };
   }
 
   public listItems(): PageMcpItem[] {
@@ -204,6 +254,13 @@ export class PageMcpBridge {
     const obj = msg as { id?: string | number | null; method?: string } | null;
     if (obj && obj.id !== undefined && obj.id !== null) {
       const key = String(obj.id);
+      const internal = this.internalPending.get(key);
+      if (internal) {
+        this.internalPending.delete(key);
+        clearTimeout(internal.timer);
+        internal.resolve(msg);
+        return;
+      }
       const pending = entry.pending.get(key);
       if (pending) {
         entry.pending.delete(key);

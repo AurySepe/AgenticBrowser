@@ -3,10 +3,10 @@ import path from 'path';
 import type { PageMcpBridge } from './pageMcpBridge.js';
 import { PageMcpItem, SidebarLayoutState, TabState, TabsSnapshot } from './types.js';
 
-export const HEADER_HEIGHT = 82;
-const DEFAULT_SIDEBAR_WIDTH = 400;
-const MIN_SIDEBAR_WIDTH = 300;
-const MAX_SIDEBAR_WIDTH = 720;
+export const TITLEBAR_HEIGHT = 38;
+export const BROWSER_HEADER_HEIGHT = 82;
+const DEFAULT_SPLIT_RATIO = 0.5;
+const MIN_PANE_WIDTH = 280;
 const DEFAULT_HOME_URL = 'https://www.google.com';
 
 interface TabEntry {
@@ -41,31 +41,36 @@ export function normalizeUrl(rawInput: string): string {
 }
 
 /**
- * Manages browser tab WebContentsViews, the collapsible right sidebar view, layout bounds, and shortcuts.
+ * Manages the top titlebar, left Browser Pane (chrome + tabs), and right Agent/Chat Pane.
  */
 export class TabManager {
   private readonly window: BaseWindow;
+  private readonly titlebarView: WebContentsView;
   private readonly chromeView: WebContentsView;
   private readonly sidebarView: WebContentsView;
   private readonly pageMcpBridge?: PageMcpBridge;
   private readonly tabs = new Map<string, TabEntry>();
   private activeTabId: string | null = null;
   private tabCounter = 0;
+  private isBrowserOpen = true;
   private isSidebarOpen = true;
-  private sidebarWidth = DEFAULT_SIDEBAR_WIDTH;
+  private splitRatio = DEFAULT_SPLIT_RATIO;
 
   constructor(
     window: BaseWindow,
+    titlebarView: WebContentsView,
     chromeView: WebContentsView,
     sidebarView: WebContentsView,
     pageMcpBridge?: PageMcpBridge,
   ) {
     this.window = window;
+    this.titlebarView = titlebarView;
     this.chromeView = chromeView;
     this.sidebarView = sidebarView;
     this.pageMcpBridge = pageMcpBridge;
 
     this.window.on('resize', () => this.updateLayoutBounds());
+    this.attachShortcutHandler(this.titlebarView);
     this.attachShortcutHandler(this.chromeView);
     this.attachShortcutHandler(this.sidebarView);
   }
@@ -78,26 +83,65 @@ export class TabManager {
   }
 
   public getSidebarState(): SidebarLayoutState {
+    const { width } = this.window.getContentBounds();
     return {
+      isBrowserOpen: this.isBrowserOpen,
       isOpen: this.isSidebarOpen,
-      width: this.sidebarWidth,
+      splitRatio: this.splitRatio,
+      width: Math.round(width * (1 - this.splitRatio)),
     };
   }
 
-  public toggleSidebar(): SidebarLayoutState {
-    this.isSidebarOpen = !this.isSidebarOpen;
-    this.syncSidebarAttachment();
+  public toggleBrowser(): SidebarLayoutState {
+    if (this.isBrowserOpen && !this.isSidebarOpen) {
+      this.isSidebarOpen = true;
+    }
+    this.isBrowserOpen = !this.isBrowserOpen;
+    this.syncPaneAttachments();
     this.updateLayoutBounds();
     this.emitSidebarUpdated();
+    return this.getSidebarState();
+  }
+
+  public toggleSidebar(): SidebarLayoutState {
+    if (this.isSidebarOpen && !this.isBrowserOpen) {
+      this.isBrowserOpen = true;
+    }
+    this.isSidebarOpen = !this.isSidebarOpen;
+    this.syncPaneAttachments();
+    this.updateLayoutBounds();
+    this.emitSidebarUpdated();
+    return this.getSidebarState();
+  }
+
+  public openSidebar(): SidebarLayoutState {
+    if (!this.isSidebarOpen) {
+      this.isSidebarOpen = true;
+      this.syncPaneAttachments();
+      this.updateLayoutBounds();
+      this.emitSidebarUpdated();
+    }
     return this.getSidebarState();
   }
 
   public setSidebarWidth(rawWidth: number): SidebarLayoutState {
-    const clamped = Math.max(MIN_SIDEBAR_WIDTH, Math.min(MAX_SIDEBAR_WIDTH, Math.round(rawWidth)));
-    this.sidebarWidth = clamped;
-    this.updateLayoutBounds();
-    this.emitSidebarUpdated();
+    const { width } = this.window.getContentBounds();
+    if (width > MIN_PANE_WIDTH * 2) {
+      const clampedSidebar = Math.max(
+        MIN_PANE_WIDTH,
+        Math.min(width - MIN_PANE_WIDTH, Math.round(rawWidth)),
+      );
+      this.splitRatio = (width - clampedSidebar) / width;
+      this.updateLayoutBounds();
+      this.emitSidebarUpdated();
+    }
     return this.getSidebarState();
+  }
+
+  public resizeSidebarToScreenX(screenX: number): SidebarLayoutState {
+    const bounds = this.window.getContentBounds();
+    const newWidth = bounds.x + bounds.width - screenX;
+    return this.setSidebarWidth(newWidth);
   }
 
   public createTab(initialUrl = DEFAULT_HOME_URL): string {
@@ -140,15 +184,7 @@ export class TabManager {
     if (!this.tabs.has(tabId)) return;
     this.activeTabId = tabId;
 
-    for (const [id, entry] of this.tabs.entries()) {
-      if (id === tabId) {
-        this.window.contentView.addChildView(entry.view);
-      } else {
-        this.window.contentView.removeChildView(entry.view);
-      }
-    }
-
-    this.syncSidebarAttachment();
+    this.syncPaneAttachments();
     this.updateLayoutBounds();
     this.emitTabsUpdated();
   }
@@ -254,35 +290,72 @@ export class TabManager {
 
   public updateLayoutBounds(): void {
     const { width, height } = this.window.getContentBounds();
-    const contentHeight = Math.max(0, height - HEADER_HEIGHT);
-    const effectiveSidebarWidth = this.isSidebarOpen
-      ? Math.min(this.sidebarWidth, Math.max(240, width - 260))
-      : 0;
-    const pageWidth = Math.max(0, width - effectiveSidebarWidth);
+    const bodyY = TITLEBAR_HEIGHT;
+    const bodyHeight = Math.max(0, height - TITLEBAR_HEIGHT);
 
-    this.chromeView.setBounds({ x: 0, y: 0, width, height: HEADER_HEIGHT });
+    this.titlebarView.setBounds({ x: 0, y: 0, width, height: TITLEBAR_HEIGHT });
 
-    const active = this.getActiveEntry();
-    if (active) {
-      active.view.setBounds({
+    let browserWidth = 0;
+    let sidebarWidth = 0;
+
+    if (this.isBrowserOpen && this.isSidebarOpen) {
+      browserWidth = Math.max(
+        MIN_PANE_WIDTH,
+        Math.min(width - MIN_PANE_WIDTH, Math.round(width * this.splitRatio)),
+      );
+      sidebarWidth = Math.max(0, width - browserWidth);
+    } else if (this.isBrowserOpen) {
+      browserWidth = width;
+    } else if (this.isSidebarOpen) {
+      sidebarWidth = width;
+    }
+
+    if (this.isBrowserOpen) {
+      this.chromeView.setBounds({
         x: 0,
-        y: HEADER_HEIGHT,
-        width: pageWidth,
-        height: contentHeight,
+        y: bodyY,
+        width: browserWidth,
+        height: BROWSER_HEADER_HEIGHT,
       });
+
+      const active = this.getActiveEntry();
+      if (active) {
+        active.view.setBounds({
+          x: 0,
+          y: bodyY + BROWSER_HEADER_HEIGHT,
+          width: browserWidth,
+          height: Math.max(0, bodyHeight - BROWSER_HEADER_HEIGHT),
+        });
+      }
     }
 
     if (this.isSidebarOpen) {
       this.sidebarView.setBounds({
-        x: pageWidth,
-        y: HEADER_HEIGHT,
-        width: effectiveSidebarWidth,
-        height: contentHeight,
+        x: browserWidth,
+        y: bodyY,
+        width: sidebarWidth,
+        height: bodyHeight,
       });
     }
   }
 
-  private syncSidebarAttachment(): void {
+  private syncPaneAttachments(): void {
+    if (this.isBrowserOpen) {
+      this.window.contentView.addChildView(this.chromeView);
+      for (const [id, entry] of this.tabs.entries()) {
+        if (id === this.activeTabId) {
+          this.window.contentView.addChildView(entry.view);
+        } else {
+          this.window.contentView.removeChildView(entry.view);
+        }
+      }
+    } else {
+      this.window.contentView.removeChildView(this.chromeView);
+      for (const entry of this.tabs.values()) {
+        this.window.contentView.removeChildView(entry.view);
+      }
+    }
+
     if (this.isSidebarOpen) {
       this.window.contentView.addChildView(this.sidebarView);
     } else {
@@ -419,6 +492,9 @@ export class TabManager {
       } else if (isMod && key === 'l') {
         event.preventDefault();
         this.chromeView.webContents.send('browser:focus-url');
+      } else if (isMod && input.shift && key === 'b') {
+        event.preventDefault();
+        this.toggleBrowser();
       } else if (isMod && key === 'b') {
         event.preventDefault();
         this.toggleSidebar();
@@ -440,11 +516,10 @@ export class TabManager {
 
   private emitSidebarUpdated(): void {
     const state = this.getSidebarState();
-    if (!this.chromeView.webContents.isDestroyed()) {
-      this.chromeView.webContents.send('sidebar:updated', state);
-    }
-    if (!this.sidebarView.webContents.isDestroyed()) {
-      this.sidebarView.webContents.send('sidebar:updated', state);
+    for (const view of [this.titlebarView, this.chromeView, this.sidebarView]) {
+      if (!view.webContents.isDestroyed()) {
+        view.webContents.send('sidebar:updated', state);
+      }
     }
   }
 }

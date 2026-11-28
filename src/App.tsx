@@ -4,7 +4,6 @@ import type { TabState, TabsSnapshot } from '../electron/types';
 export default function App() {
   const [snapshot, setSnapshot] = useState<TabsSnapshot>({ tabs: [], activeTabId: null });
   const [urlInput, setUrlInput] = useState('');
-  const [isSidebarOpen, setIsSidebarOpen] = useState(true);
   const urlInputRef = useRef<HTMLInputElement>(null);
 
   const activeTab: TabState | undefined = useMemo(
@@ -14,9 +13,7 @@ export default function App() {
 
   useEffect(() => {
     void window.browserAPI.getTabsState().then(setSnapshot);
-    void window.browserAPI.getSidebarState().then((s) => setIsSidebarOpen(s.isOpen));
     const unsubTabs = window.browserAPI.onTabsUpdated(setSnapshot);
-    const unsubSidebar = window.browserAPI.onSidebarUpdated((s) => setIsSidebarOpen(s.isOpen));
     const unsubFocus = window.browserAPI.onFocusUrlBar(() => {
       urlInputRef.current?.focus();
       urlInputRef.current?.select();
@@ -24,7 +21,6 @@ export default function App() {
 
     return () => {
       unsubTabs();
-      unsubSidebar();
       unsubFocus();
     };
   }, []);
@@ -147,15 +143,6 @@ export default function App() {
         >
           <CodeIcon />
         </button>
-
-        <button
-          type="button"
-          className={`nav-btn ${isSidebarOpen ? 'active' : ''}`}
-          title="Toggle Agent Sidebar (Ctrl+B)"
-          onClick={() => void window.browserAPI.toggleSidebar()}
-        >
-          <SidebarIcon />
-        </button>
       </div>
     </header>
   );
@@ -215,15 +202,6 @@ function CodeIcon() {
   return (
     <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
       <path d="m16 18 6-6-6-6M8 6l-6 6 6 6" />
-    </svg>
-  );
-}
-
-function SidebarIcon() {
-  return (
-    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-      <rect x="3" y="3" width="18" height="18" rx="2" />
-      <path d="M15 3v18" />
     </svg>
   );
 }

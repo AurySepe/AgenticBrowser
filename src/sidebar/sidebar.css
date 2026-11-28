@@ -63,6 +63,34 @@
   background: var(--sb-bg);
 }
 
+.sidebar-root.desktop-mode {
+  flex-direction: row;
+}
+
+.agent-main-col {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+}
+
+.drawer-panel.docked {
+  width: 248px;
+  max-width: 248px;
+  flex-shrink: 0;
+  border-right: 1px solid var(--sb-border);
+}
+
+.desktop-mode .messages-scroll > *,
+.desktop-mode .composer-wrap > .composer-box,
+.desktop-mode .permission-card {
+  max-width: 760px;
+  width: 100%;
+  margin-left: auto;
+  margin-right: auto;
+}
+
 .resize-handle {
   position: absolute;
   left: 0;
@@ -757,6 +785,57 @@
   border: none;
   color: var(--sb-muted);
   cursor: pointer;
+}
+
+.resource-chip {
+  border-color: rgba(59, 165, 93, 0.45);
+  background: rgba(59, 165, 93, 0.12);
+}
+
+.composer-editor-wrap {
+  position: relative;
+  width: 100%;
+}
+
+.composer-placeholder {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  pointer-events: none;
+  color: var(--sb-muted);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.composer-editor {
+  min-height: 38px;
+  max-height: 150px;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.inline-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 6px;
+  margin: 0 2px;
+  border-radius: 5px;
+  background: var(--sb-bg);
+  border: 1px solid var(--sb-border);
+  font-size: 12px;
+  color: var(--sb-text);
+  vertical-align: baseline;
+  user-select: all;
+}
+
+.msg-user-attachments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 6px;
 }
 
 .composer-input {

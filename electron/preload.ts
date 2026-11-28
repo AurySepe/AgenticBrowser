@@ -2,8 +2,10 @@ import { contextBridge, ipcRenderer } from 'electron';
 import {
   BrowserAPI,
   OpenCodeAPI,
+  OpenCodeResourceItem,
   OpenCodeStreamEvent,
   PageMcpItem,
+  PagePromptSignal,
   SidebarLayoutState,
   TabsSnapshot,
 } from './types.js';
@@ -33,8 +35,11 @@ const browserAPI: BrowserAPI = {
   },
 
   getSidebarState: () => ipcRenderer.invoke('sidebar:get-state'),
+  toggleBrowser: () => ipcRenderer.invoke('browser:toggle'),
   toggleSidebar: () => ipcRenderer.invoke('sidebar:toggle'),
   setSidebarWidth: (width: number) => ipcRenderer.invoke('sidebar:set-width', width),
+  resizeSidebarToScreenX: (screenX: number) =>
+    ipcRenderer.invoke('sidebar:resize-screen-x', screenX),
   onSidebarUpdated: (callback) => {
     const listener = (_event: Electron.IpcRendererEvent, state: SidebarLayoutState) => {
       callback(state);
@@ -61,6 +66,7 @@ const opencodeAPI: OpenCodeAPI = {
   listCommands: (directory) => ipcRenderer.invoke('opencode:commands-list', directory),
   listSkills: (directory) => ipcRenderer.invoke('opencode:skills-list', directory),
   listAgents: (directory) => ipcRenderer.invoke('opencode:agents-list', directory),
+  listResources: (directory) => ipcRenderer.invoke('opencode:resources-list', directory),
   findFiles: (directory, query) => ipcRenderer.invoke('opencode:files-find', directory, query),
   getMcpStatus: (directory) => ipcRenderer.invoke('opencode:mcp-status', directory),
   listPageMcps: () => ipcRenderer.invoke('page-mcp:list'),
@@ -83,6 +89,22 @@ const opencodeAPI: OpenCodeAPI = {
     ipcRenderer.on('opencode:event', listener);
     return () => ipcRenderer.removeListener('opencode:event', listener);
   },
+  onAttachResource: (callback) => {
+    const listener = (_event: Electron.IpcRendererEvent, resource: OpenCodeResourceItem) => {
+      callback(resource);
+    };
+    ipcRenderer.on('page-mcp:attach-resource', listener);
+    return () => ipcRenderer.removeListener('page-mcp:attach-resource', listener);
+  },
+  onPromptSignal: (callback) => {
+    const listener = (_event: Electron.IpcRendererEvent, signal: PagePromptSignal) => {
+      callback(signal);
+    };
+    ipcRenderer.on('page-mcp:prompt-signal', listener);
+    return () => ipcRenderer.removeListener('page-mcp:prompt-signal', listener);
+  },
+  authorizePagePromptOrigin: (originKey) =>
+    ipcRenderer.invoke('page-mcp:authorize-origin', originKey),
 };
 
 contextBridge.exposeInMainWorld('browserAPI', browserAPI);

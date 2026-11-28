@@ -1,88 +1,349 @@
-import { KeyboardEvent, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ClipboardEvent,
+  KeyboardEvent,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import type {
   OpenCodeAgentItem,
   OpenCodeCommandItem,
   OpenCodeMcpItem,
   OpenCodeModelOption,
+  OpenCodeResourceItem,
   PageMcpItem,
 } from '../../../electron/types';
 import { McpStatusPicker } from './McpStatusPicker';
 import { ModelPicker } from './ModelPicker';
 
+export interface ComposerPendingInsert {
+  id: number;
+  kind: 'resource' | 'file';
+  resource?: OpenCodeResourceItem;
+  file?: { path: string; name: string };
+}
+
+export interface ComposerPendingDraft {
+  id: number;
+  text: string;
+  resources: OpenCodeResourceItem[];
+}
+
 interface ComposerProps {
   text: string;
   activeProjectDir: string;
-  attachedFiles: Array<{ path: string; name: string }>;
+  pendingInsert: ComposerPendingInsert | null;
+  pendingDraft: ComposerPendingDraft | null;
   models: OpenCodeModelOption[];
   commands: OpenCodeCommandItem[];
   agents: OpenCodeAgentItem[];
+  resources: OpenCodeResourceItem[];
   pageMcps: PageMcpItem[];
   workspaceMcps: OpenCodeMcpItem[];
   selectedModelKey: string;
   isBusy: boolean;
   disabled: boolean;
   onTextChange: (value: string) => void;
+  onConsumePendingInsert: () => void;
+  onConsumePendingDraft: () => void;
   onPickFiles: () => void;
-  onAttachFile: (file: { path: string; name: string }) => void;
-  onRemoveFile: (path: string) => void;
   onSelectModel: (key: string) => void;
   onTogglePageMcp: (tabId: string, enabled: boolean) => void;
   onConnectWorkspaceMcp: (name: string) => void;
   onDisconnectWorkspaceMcp: (name: string) => void;
   onOpenCustomizations: () => void;
-  onSend: () => void;
+  onSendPayload: (payload: {
+    text: string;
+    files: Array<{ path: string; name: string }>;
+    resources: OpenCodeResourceItem[];
+  }) => void;
   onAbort: () => void;
 }
 
 type AutocompleteItem =
   | { id: string; label: string; detail?: string; badge: string; kind: 'command'; value: string }
   | { id: string; label: string; detail?: string; badge: string; kind: 'agent'; value: string }
+  | {
+      id: string;
+      label: string;
+      detail?: string;
+      badge: string;
+      kind: 'resource';
+      resource: OpenCodeResourceItem;
+    }
   | { id: string; label: string; detail?: string; badge: string; kind: 'file'; value: string };
+
+function createChipElement(
+  opts:
+    | { kind: 'resource'; resource: OpenCodeResourceItem }
+    | { kind: 'file'; file: { path: string; name: string } },
+): HTMLSpanElement {
+  const span = document.createElement('span');
+  span.contentEditable = 'false';
+  span.className = opts.kind === 'resource' ? 'inline-chip resource-chip' : 'inline-chip';
+  if (opts.kind === 'resource') {
+    span.dataset.kind = 'resource';
+    span.dataset.payload = JSON.stringify(opts.resource);
+    span.title = opts.resource.uri;
+    span.textContent = `📄 ${opts.resource.name}`;
+  } else {
+    span.dataset.kind = 'file';
+    span.dataset.payload = JSON.stringify(opts.file);
+    span.title = opts.file.path;
+    span.textContent = `📎 ${opts.file.name}`;
+  }
+  return span;
+}
+
+function getCaretTextBeforeCursor(editor: HTMLElement): { text: string; node: Node | null; offset: number } {
+  const sel = window.getSelection();
+  if (!sel || sel.rangeCount === 0) {
+    return { text: '', node: null, offset: 0 };
+  }
+  const range = sel.getRangeAt(0);
+  if (!editor.contains(range.startContainer)) {
+    return { text: '', node: null, offset: 0 };
+  }
+  if (range.startContainer.nodeType === Node.TEXT_NODE) {
+    const val = range.startContainer.textContent ?? '';
+    return {
+      text: val.slice(0, range.startOffset),
+      node: range.startContainer,
+      offset: range.startOffset,
+    };
+  }
+  return { text: '', node: range.startContainer, offset: range.startOffset };
+}
+
+function serializeEditor(editor: HTMLElement): {
+  text: string;
+  files: Array<{ path: string; name: string }>;
+  resources: OpenCodeResourceItem[];
+} {
+  const files: Array<{ path: string; name: string }> = [];
+  const resources: OpenCodeResourceItem[] = [];
+  const parts: string[] = [];
+
+  const walk = (node: Node) => {
+    if (node.nodeType === Node.TEXT_NODE) {
+      parts.push(node.textContent ?? '');
+      return;
+    }
+    if (node.nodeType !== Node.ELEMENT_NODE) return;
+    const el = node as HTMLElement;
+
+    if (el.dataset.kind === 'resource' && el.dataset.payload) {
+      try {
+        const res = JSON.parse(el.dataset.payload) as OpenCodeResourceItem;
+        if (!resources.some((r) => r.uri === res.uri && r.clientName === res.clientName)) {
+          resources.push(res);
+        }
+        parts.push(`@${res.name}`);
+      } catch {
+        // ignore invalid chip
+      }
+      return;
+    }
+
+    if (el.dataset.kind === 'file' && el.dataset.payload) {
+      try {
+        const file = JSON.parse(el.dataset.payload) as { path: string; name: string };
+        if (!files.some((f) => f.path === file.path)) {
+          files.push(file);
+        }
+        parts.push(`@${file.name}`);
+      } catch {
+        // ignore invalid chip
+      }
+      return;
+    }
+
+    if (el.tagName === 'BR') {
+      parts.push('\n');
+      return;
+    }
+
+    const isBlock = el.tagName === 'DIV' || el.tagName === 'P';
+    if (isBlock && parts.length > 0 && !parts[parts.length - 1].endsWith('\n')) {
+      parts.push('\n');
+    }
+    for (const child of Array.from(el.childNodes)) {
+      walk(child);
+    }
+  };
+
+  for (const child of Array.from(editor.childNodes)) {
+    walk(child);
+  }
+
+  return {
+    text: parts.join('').replace(/\u00A0/g, ' ').trim(),
+    files,
+    resources,
+  };
+}
 
 export function Composer({
   text,
   activeProjectDir,
-  attachedFiles,
+  pendingInsert,
+  pendingDraft,
   models,
   commands,
   agents,
+  resources,
   pageMcps,
   workspaceMcps,
   selectedModelKey,
   isBusy,
   disabled,
   onTextChange,
+  onConsumePendingInsert,
+  onConsumePendingDraft,
   onPickFiles,
-  onAttachFile,
-  onRemoveFile,
   onSelectModel,
   onTogglePageMcp,
   onConnectWorkspaceMcp,
   onDisconnectWorkspaceMcp,
   onOpenCustomizations,
-  onSend,
+  onSendPayload,
   onAbort,
 }: ComposerProps) {
-  const textareaRef = useRef<HTMLTextAreaElement>(null);
-  const [cursorPos, setCursorPos] = useState(0);
+  const editorRef = useRef<HTMLDivElement>(null);
+  const [trigger, setTrigger] = useState<{
+    type: '/' | '@';
+    query: string;
+    node: Node | null;
+    startOffset: number;
+    endOffset: number;
+  } | null>(null);
   const [fileMatches, setFileMatches] = useState<string[]>([]);
   const [selectedIndex, setSelectedIndex] = useState(0);
-  const [dismissedTrigger, setDismissedTrigger] = useState<string | null>(null);
+  const [dismissedKey, setDismissedKey] = useState<string | null>(null);
+  const [hasContent, setHasContent] = useState(false);
 
-  const trigger = useMemo(() => {
-    const beforeCursor = text.slice(0, cursorPos);
-    const slashMatch = beforeCursor.match(/^\/([^\s]*)$/);
+  const syncFromDom = useCallback(() => {
+    const editor = editorRef.current;
+    if (!editor) return;
+    const serialized = serializeEditor(editor);
+    const nonEmpty =
+      serialized.text.length > 0 ||
+      serialized.files.length > 0 ||
+      serialized.resources.length > 0;
+    setHasContent(nonEmpty);
+    onTextChange(serialized.text);
+
+    const { text: before, node, offset } = getCaretTextBeforeCursor(editor);
+    const slashMatch = editor.textContent?.trimStart().startsWith('/')
+      ? before.match(/^\/([^\s]*)$/)
+      : null;
     if (slashMatch) {
-      return { type: '/' as const, query: slashMatch[1], start: 0, end: cursorPos };
+      setTrigger({
+        type: '/',
+        query: slashMatch[1],
+        node,
+        startOffset: 0,
+        endOffset: offset,
+      });
+      return;
     }
-    const atMatch = beforeCursor.match(/(?:^|\s)@([^\s]*)$/);
+
+    const atMatch = before.match(/(?:^|\s)@([^\s]*)$/);
     if (atMatch) {
       const token = `@${atMatch[1]}`;
-      const start = beforeCursor.length - token.length;
-      return { type: '@' as const, query: atMatch[1], start, end: cursorPos };
+      setTrigger({
+        type: '@',
+        query: atMatch[1],
+        node,
+        startOffset: offset - token.length,
+        endOffset: offset,
+      });
+      return;
     }
-    return null;
-  }, [text, cursorPos]);
+
+    setTrigger(null);
+  }, [onTextChange]);
+
+  // Sync external text changes (e.g. draftPrompt or clearing after send)
+  useEffect(() => {
+    const editor = editorRef.current;
+    if (!editor) return;
+    const current = serializeEditor(editor).text;
+    if (text === '' && current !== '') {
+      editor.innerHTML = '';
+      setHasContent(false);
+      setTrigger(null);
+    } else if (text !== '' && current !== text && document.activeElement !== editor) {
+      editor.textContent = text;
+      setHasContent(true);
+    }
+  }, [text]);
+
+  // Insert chips pushed from outside (attachResource, draftPrompt, pickFiles)
+  useEffect(() => {
+    if (!pendingInsert) return;
+    const editor = editorRef.current;
+    if (!editor) return;
+
+    const chip =
+      pendingInsert.kind === 'resource' && pendingInsert.resource
+        ? createChipElement({ kind: 'resource', resource: pendingInsert.resource })
+        : pendingInsert.file
+          ? createChipElement({ kind: 'file', file: pendingInsert.file })
+          : null;
+
+    if (chip) {
+      const sel = window.getSelection();
+      const range =
+        sel && sel.rangeCount > 0 && editor.contains(sel.getRangeAt(0).startContainer)
+          ? sel.getRangeAt(0)
+          : (() => {
+              const r = document.createRange();
+              r.selectNodeContents(editor);
+              r.collapse(false);
+              return r;
+            })();
+
+      const space = document.createTextNode(' ');
+      range.insertNode(space);
+      range.insertNode(chip);
+      range.setStartAfter(space);
+      range.collapse(true);
+      sel?.removeAllRanges();
+      sel?.addRange(range);
+      syncFromDom();
+    }
+    onConsumePendingInsert();
+  }, [onConsumePendingInsert, pendingInsert, syncFromDom]);
+
+  // Apply atomic draftPrompt (text + resources)
+  useEffect(() => {
+    if (!pendingDraft) return;
+    const editor = editorRef.current;
+    if (!editor) return;
+
+    editor.innerHTML = '';
+    for (const res of pendingDraft.resources) {
+      editor.appendChild(createChipElement({ kind: 'resource', resource: res }));
+      editor.appendChild(document.createTextNode(' '));
+    }
+    if (pendingDraft.text) {
+      editor.appendChild(document.createTextNode(pendingDraft.text));
+    }
+
+    const range = document.createRange();
+    range.selectNodeContents(editor);
+    range.collapse(false);
+    const sel = window.getSelection();
+    sel?.removeAllRanges();
+    sel?.addRange(range);
+    editor.focus();
+
+    syncFromDom();
+    onConsumePendingDraft();
+  }, [onConsumePendingDraft, pendingDraft, syncFromDom]);
 
   useEffect(() => {
     if (!trigger || trigger.type !== '@' || !activeProjectDir) {
@@ -116,6 +377,23 @@ export function Composer({
         }));
     }
 
+    const resourceItems: AutocompleteItem[] = resources
+      .filter(
+        (r) =>
+          r.name.toLowerCase().includes(q) ||
+          r.uri.toLowerCase().includes(q) ||
+          (r.description ?? '').toLowerCase().includes(q),
+      )
+      .slice(0, 8)
+      .map((r) => ({
+        id: `res-${r.clientName}-${r.uri}`,
+        label: r.name,
+        detail: r.description || r.uri,
+        badge: 'resource',
+        kind: 'resource',
+        resource: r,
+      }));
+
     const agentItems: AutocompleteItem[] = agents
       .filter((a) => a.name.toLowerCase().includes(q))
       .slice(0, 5)
@@ -136,44 +414,75 @@ export function Composer({
       value: relPath,
     }));
 
-    return [...agentItems, ...fileItems];
-  }, [agents, commands, fileMatches, trigger]);
+    return [...resourceItems, ...agentItems, ...fileItems];
+  }, [agents, commands, fileMatches, resources, trigger]);
 
   useEffect(() => {
     setSelectedIndex(0);
-    setDismissedTrigger(null);
+    setDismissedKey(null);
   }, [trigger?.type, trigger?.query]);
 
   const isMenuVisible =
     Boolean(trigger) &&
     suggestions.length > 0 &&
-    dismissedTrigger !== `${trigger?.type}:${trigger?.start}`;
+    dismissedKey !== `${trigger?.type}:${trigger?.startOffset}`;
 
   const applySuggestion = (item: AutocompleteItem) => {
-    if (!trigger) return;
-    const before = text.slice(0, trigger.start);
-    const after = text.slice(trigger.end);
+    const editor = editorRef.current;
+    if (!editor || !trigger || !trigger.node || trigger.node.nodeType !== Node.TEXT_NODE) return;
+
+    const textNode = trigger.node as Text;
+    const range = document.createRange();
+    range.setStart(textNode, trigger.startOffset);
+    range.setEnd(textNode, trigger.endOffset);
+    range.deleteContents();
 
     if (item.kind === 'command') {
-      const next = `/${item.value} ${after.trimStart()}`;
-      onTextChange(next);
-      setCursorPos(item.value.length + 2);
+      const node = document.createTextNode(`/${item.value} `);
+      range.insertNode(node);
+      range.setStartAfter(node);
     } else if (item.kind === 'agent') {
-      const inserted = `@${item.value} `;
-      onTextChange(`${before}${inserted}${after}`);
-      setCursorPos(before.length + inserted.length);
+      const node = document.createTextNode(`@${item.value} `);
+      range.insertNode(node);
+      range.setStartAfter(node);
+    } else if (item.kind === 'resource') {
+      const chip = createChipElement({ kind: 'resource', resource: item.resource });
+      const space = document.createTextNode(' ');
+      range.insertNode(space);
+      range.insertNode(chip);
+      range.setStartAfter(space);
     } else {
       const sep = activeProjectDir.includes('\\') ? '\\' : '/';
       const fullPath = `${activeProjectDir}${sep}${item.value.replace(/\//g, sep)}`;
       const name = item.value.split(/[\\/]/).pop() || item.value;
-      onAttachFile({ path: fullPath, name });
-      onTextChange(`${before}${after}`.replace(/\s{2,}/g, ' '));
-      setCursorPos(before.length);
+      const chip = createChipElement({ kind: 'file', file: { path: fullPath, name } });
+      const space = document.createTextNode(' ');
+      range.insertNode(space);
+      range.insertNode(chip);
+      range.setStartAfter(space);
     }
-    textareaRef.current?.focus();
+
+    range.collapse(true);
+    const sel = window.getSelection();
+    sel?.removeAllRanges();
+    sel?.addRange(range);
+    editor.focus();
+    setTrigger(null);
+    syncFromDom();
   };
 
-  const handleKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+  const triggerSend = () => {
+    const editor = editorRef.current;
+    if (!editor || isBusy || disabled) return;
+    const payload = serializeEditor(editor);
+    if (!payload.text && payload.files.length === 0 && payload.resources.length === 0) return;
+    editor.innerHTML = '';
+    setHasContent(false);
+    setTrigger(null);
+    onSendPayload(payload);
+  };
+
+  const handleKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     if (isMenuVisible) {
       if (e.key === 'ArrowDown') {
         e.preventDefault();
@@ -192,17 +501,21 @@ export function Composer({
       }
       if (e.key === 'Escape') {
         e.preventDefault();
-        if (trigger) setDismissedTrigger(`${trigger.type}:${trigger.start}`);
+        if (trigger) setDismissedKey(`${trigger.type}:${trigger.startOffset}`);
         return;
       }
     }
 
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
-      if (!isBusy && !disabled && (text.trim() || attachedFiles.length > 0)) {
-        onSend();
-      }
+      triggerSend();
     }
+  };
+
+  const handlePaste = (e: ClipboardEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    const plain = e.clipboardData.getData('text/plain');
+    document.execCommand('insertText', false, plain);
   };
 
   return (
@@ -231,33 +544,24 @@ export function Composer({
           </div>
         )}
 
-        {attachedFiles.length > 0 && (
-          <div className="attached-files">
-            {attachedFiles.map((file) => (
-              <span key={file.path} className="file-chip">
-                <span>{file.name}</span>
-                <button type="button" onClick={() => onRemoveFile(file.path)}>
-                  ×
-                </button>
-              </span>
-            ))}
-          </div>
-        )}
-
-        <textarea
-          ref={textareaRef}
-          className="composer-input"
-          placeholder="Ask anything... (/ commands, @ files or agents)"
-          value={text}
-          disabled={disabled}
-          onChange={(e) => {
-            onTextChange(e.target.value);
-            setCursorPos(e.target.selectionStart ?? e.target.value.length);
-          }}
-          onClick={(e) => setCursorPos(e.currentTarget.selectionStart ?? text.length)}
-          onKeyUp={(e) => setCursorPos(e.currentTarget.selectionStart ?? text.length)}
-          onKeyDown={handleKeyDown}
-        />
+        <div className="composer-editor-wrap">
+          {!hasContent && (
+            <div className="composer-placeholder">
+              Ask anything... (/ commands, @ resources, files or agents)
+            </div>
+          )}
+          <div
+            ref={editorRef}
+            className="composer-input composer-editor"
+            contentEditable={!disabled}
+            suppressContentEditableWarning
+            onInput={syncFromDom}
+            onClick={syncFromDom}
+            onKeyUp={syncFromDom}
+            onKeyDown={handleKeyDown}
+            onPaste={handlePaste}
+          />
+        </div>
 
         <div className="composer-toolbar">
           <div className="composer-left">
@@ -302,8 +606,8 @@ export function Composer({
               type="button"
               className="send-btn"
               title="Send"
-              disabled={disabled || (!text.trim() && attachedFiles.length === 0)}
-              onClick={onSend}
+              disabled={disabled || !hasContent}
+              onClick={triggerSend}
             >
               ↑
             </button>

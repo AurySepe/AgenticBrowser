@@ -43,11 +43,10 @@ body,
   display: flex;
   align-items: flex-end;
   height: 38px;
-  padding: 4px 144px 0 8px;
+  padding: 4px 8px 0;
   gap: 4px;
   overflow-x: auto;
   scrollbar-width: none;
-  -webkit-app-region: drag;
 }
 
 .tab-bar::-webkit-scrollbar {
@@ -69,7 +68,6 @@ body,
   font-size: 12px;
   cursor: pointer;
   transition: background-color 0.12s ease, color 0.12s ease;
-  -webkit-app-region: no-drag;
 }
 
 .tab:hover {
@@ -163,7 +161,6 @@ body,
   color: var(--text-secondary);
   cursor: pointer;
   flex-shrink: 0;
-  -webkit-app-region: no-drag;
 }
 
 .new-tab-btn:hover {
