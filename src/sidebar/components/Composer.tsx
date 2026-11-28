@@ -48,6 +48,7 @@ interface ComposerProps {
   onTextChange: (value: string) => void;
   onConsumePendingInsert: () => void;
   onConsumePendingDraft: () => void;
+  onRefreshResources?: () => void;
   onPickFiles: () => void;
   onSelectModel: (key: string) => void;
   onTogglePageMcp: (tabId: string, enabled: boolean) => void;
@@ -202,6 +203,7 @@ export function Composer({
   onTextChange,
   onConsumePendingInsert,
   onConsumePendingDraft,
+  onRefreshResources,
   onPickFiles,
   onSelectModel,
   onTogglePageMcp,
@@ -212,6 +214,8 @@ export function Composer({
   onAbort,
 }: ComposerProps) {
   const editorRef = useRef<HTMLDivElement>(null);
+  const itemRefs = useRef<Record<string, HTMLButtonElement | null>>({});
+  const wasAtOpenRef = useRef(false);
   const [trigger, setTrigger] = useState<{
     type: '/' | '@';
     query: string;
@@ -223,6 +227,7 @@ export function Composer({
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [dismissedKey, setDismissedKey] = useState<string | null>(null);
   const [hasContent, setHasContent] = useState(false);
+  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
 
   const syncFromDom = useCallback(() => {
     const editor = editorRef.current;
@@ -346,6 +351,14 @@ export function Composer({
   }, [onConsumePendingDraft, pendingDraft, syncFromDom]);
 
   useEffect(() => {
+    const isAtOpen = trigger?.type === '@';
+    if (isAtOpen && !wasAtOpenRef.current) {
+      onRefreshResources?.();
+    }
+    wasAtOpenRef.current = isAtOpen;
+  }, [onRefreshResources, trigger?.type]);
+
+  useEffect(() => {
     if (!trigger || trigger.type !== '@' || !activeProjectDir) {
       setFileMatches([]);
       return;
@@ -359,14 +372,18 @@ export function Composer({
     };
   }, [activeProjectDir, trigger?.type, trigger?.query]);
 
-  const suggestions: AutocompleteItem[] = useMemo(() => {
+  const suggestionGroups = useMemo((): Array<{
+    key: string;
+    title: string;
+    items: AutocompleteItem[];
+  }> => {
     if (!trigger) return [];
     const q = trigger.query.toLowerCase();
 
     if (trigger.type === '/') {
-      return commands
+      const cmdItems: AutocompleteItem[] = commands
         .filter((c) => c.name.toLowerCase().includes(q))
-        .slice(0, 12)
+        .slice(0, 20)
         .map((c) => ({
           id: `cmd-${c.name}`,
           label: `/${c.name}`,
@@ -375,6 +392,9 @@ export function Composer({
           kind: 'command',
           value: c.name,
         }));
+      return cmdItems.length > 0
+        ? [{ key: 'commands', title: 'Commands & Skills', items: cmdItems }]
+        : [];
     }
 
     const resourceItems: AutocompleteItem[] = resources
@@ -384,19 +404,19 @@ export function Composer({
           r.uri.toLowerCase().includes(q) ||
           (r.description ?? '').toLowerCase().includes(q),
       )
-      .slice(0, 8)
+      .slice(0, 30)
       .map((r) => ({
         id: `res-${r.clientName}-${r.uri}`,
         label: r.name,
         detail: r.description || r.uri,
-        badge: 'resource',
+        badge: r.mimeType?.split('/').pop() || 'resource',
         kind: 'resource',
         resource: r,
       }));
 
     const agentItems: AutocompleteItem[] = agents
       .filter((a) => a.name.toLowerCase().includes(q))
-      .slice(0, 5)
+      .slice(0, 10)
       .map((a) => ({
         id: `agent-${a.name}`,
         label: `@${a.name}`,
@@ -406,7 +426,7 @@ export function Composer({
         value: a.name,
       }));
 
-    const fileItems: AutocompleteItem[] = fileMatches.slice(0, 10).map((relPath) => ({
+    const fileItems: AutocompleteItem[] = fileMatches.slice(0, 15).map((relPath) => ({
       id: `file-${relPath}`,
       label: relPath,
       badge: 'file',
@@ -414,18 +434,49 @@ export function Composer({
       value: relPath,
     }));
 
-    return [...resourceItems, ...agentItems, ...fileItems];
+    const groups: Array<{ key: string; title: string; items: AutocompleteItem[] }> = [];
+    if (resourceItems.length > 0) {
+      groups.push({ key: 'resources', title: 'MCP Resources', items: resourceItems });
+    }
+    if (agentItems.length > 0) {
+      groups.push({ key: 'agents', title: 'Agents', items: agentItems });
+    }
+    if (fileItems.length > 0) {
+      groups.push({ key: 'files', title: 'Files', items: fileItems });
+    }
+    return groups;
   }, [agents, commands, fileMatches, resources, trigger]);
+
+  const suggestions = useMemo(
+    () =>
+      suggestionGroups.flatMap((group) =>
+        collapsedGroups[group.key] ? [] : group.items,
+      ),
+    [collapsedGroups, suggestionGroups],
+  );
 
   useEffect(() => {
     setSelectedIndex(0);
     setDismissedKey(null);
   }, [trigger?.type, trigger?.query]);
 
+  useEffect(() => {
+    if (selectedIndex >= suggestions.length && suggestions.length > 0) {
+      setSelectedIndex(0);
+    }
+  }, [selectedIndex, suggestions.length]);
+
   const isMenuVisible =
     Boolean(trigger) &&
-    suggestions.length > 0 &&
+    suggestionGroups.length > 0 &&
     dismissedKey !== `${trigger?.type}:${trigger?.startOffset}`;
+
+  useEffect(() => {
+    if (!isMenuVisible) return;
+    const activeItem = suggestions[selectedIndex];
+    if (!activeItem) return;
+    itemRefs.current[activeItem.id]?.scrollIntoView({ block: 'nearest' });
+  }, [isMenuVisible, selectedIndex, suggestions]);
 
   const applySuggestion = (item: AutocompleteItem) => {
     const editor = editorRef.current;
@@ -486,18 +537,24 @@ export function Composer({
     if (isMenuVisible) {
       if (e.key === 'ArrowDown') {
         e.preventDefault();
-        setSelectedIndex((prev) => (prev + 1) % suggestions.length);
+        if (suggestions.length > 0) {
+          setSelectedIndex((prev) => (prev + 1) % suggestions.length);
+        }
         return;
       }
       if (e.key === 'ArrowUp') {
         e.preventDefault();
-        setSelectedIndex((prev) => (prev - 1 + suggestions.length) % suggestions.length);
+        if (suggestions.length > 0) {
+          setSelectedIndex((prev) => (prev - 1 + suggestions.length) % suggestions.length);
+        }
         return;
       }
       if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey)) {
-        e.preventDefault();
-        applySuggestion(suggestions[selectedIndex]);
-        return;
+        if (suggestions[selectedIndex]) {
+          e.preventDefault();
+          applySuggestion(suggestions[selectedIndex]);
+          return;
+        }
       }
       if (e.key === 'Escape') {
         e.preventDefault();
@@ -523,24 +580,59 @@ export function Composer({
       <div className="composer-box">
         {isMenuVisible && (
           <div className="autocomplete-popover">
-            {suggestions.map((item, idx) => (
-              <button
-                key={item.id}
-                type="button"
-                className={`autocomplete-item ${idx === selectedIndex ? 'active' : ''}`}
-                onMouseEnter={() => setSelectedIndex(idx)}
-                onMouseDown={(e) => {
-                  e.preventDefault();
-                  applySuggestion(item);
-                }}
-              >
-                <div className="autocomplete-main">
-                  <span className="autocomplete-label">{item.label}</span>
-                  {item.detail && <span className="autocomplete-desc">{item.detail}</span>}
-                </div>
-                <span className="autocomplete-badge">{item.badge}</span>
-              </button>
-            ))}
+            {(() => {
+              let flatIdx = 0;
+              return suggestionGroups.map((group) => {
+                const isCollapsed = Boolean(collapsedGroups[group.key]);
+                return (
+                  <div key={group.key} className="autocomplete-group">
+                    {suggestionGroups.length > 1 && (
+                      <button
+                        type="button"
+                        className="autocomplete-group-header"
+                        onMouseDown={(e) => {
+                          e.preventDefault();
+                          setCollapsedGroups((prev) => ({
+                            ...prev,
+                            [group.key]: !prev[group.key],
+                          }));
+                        }}
+                      >
+                        <span>
+                          {isCollapsed ? '▸' : '▾'} {group.title}
+                        </span>
+                        <span className="autocomplete-group-count">{group.items.length}</span>
+                      </button>
+                    )}
+                    {!isCollapsed &&
+                      group.items.map((item) => {
+                        const idx = flatIdx++;
+                        return (
+                          <button
+                            key={item.id}
+                            ref={(el) => {
+                              itemRefs.current[item.id] = el;
+                            }}
+                            type="button"
+                            className={`autocomplete-item ${idx === selectedIndex ? 'active' : ''}`}
+                            onMouseEnter={() => setSelectedIndex(idx)}
+                            onMouseDown={(e) => {
+                              e.preventDefault();
+                              applySuggestion(item);
+                            }}
+                          >
+                            <div className="autocomplete-main">
+                              <span className="autocomplete-label">{item.label}</span>
+                              {item.detail && <span className="autocomplete-desc">{item.detail}</span>}
+                            </div>
+                            <span className="autocomplete-badge">{item.badge}</span>
+                          </button>
+                        );
+                      })}
+                  </div>
+                );
+              });
+            })()}
           </div>
         )}
 

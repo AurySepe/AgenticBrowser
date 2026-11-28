@@ -1,4 +1,5 @@
-import { BaseWindow, Menu, WebContents, WebContentsView } from 'electron';
+import { app, BaseWindow, Menu, WebContents, WebContentsView } from 'electron';
+import fs from 'fs';
 import path from 'path';
 import type { PageMcpBridge } from './pageMcpBridge.js';
 import { PageMcpItem, SidebarLayoutState, TabState, TabsSnapshot } from './types.js';
@@ -55,6 +56,8 @@ export class TabManager {
   private isBrowserOpen = true;
   private isSidebarOpen = true;
   private splitRatio = DEFAULT_SPLIT_RATIO;
+  private readonly layoutStatePath: string;
+  private saveLayoutTimer: NodeJS.Timeout | null = null;
 
   constructor(
     window: BaseWindow,
@@ -68,11 +71,61 @@ export class TabManager {
     this.chromeView = chromeView;
     this.sidebarView = sidebarView;
     this.pageMcpBridge = pageMcpBridge;
+    this.layoutStatePath = path.join(app.getPath('userData'), 'layout-state.json');
+    this.loadLayoutState();
+    this.syncPaneAttachments();
+    this.updateLayoutBounds();
 
     this.window.on('resize', () => this.updateLayoutBounds());
     this.attachShortcutHandler(this.titlebarView);
     this.attachShortcutHandler(this.chromeView);
     this.attachShortcutHandler(this.sidebarView);
+  }
+
+  private loadLayoutState(): void {
+    try {
+      if (!fs.existsSync(this.layoutStatePath)) return;
+      const raw = JSON.parse(fs.readFileSync(this.layoutStatePath, 'utf8')) as {
+        splitRatio?: unknown;
+        isBrowserOpen?: unknown;
+        isSidebarOpen?: unknown;
+      };
+      if (typeof raw.splitRatio === 'number' && Number.isFinite(raw.splitRatio)) {
+        this.splitRatio = Math.max(0.15, Math.min(0.85, raw.splitRatio));
+      }
+      if (typeof raw.isBrowserOpen === 'boolean' && typeof raw.isSidebarOpen === 'boolean') {
+        if (raw.isBrowserOpen || raw.isSidebarOpen) {
+          this.isBrowserOpen = raw.isBrowserOpen;
+          this.isSidebarOpen = raw.isSidebarOpen;
+        }
+      }
+    } catch {
+      // Ignore malformed layout state
+    }
+  }
+
+  private scheduleSaveLayoutState(): void {
+    if (this.saveLayoutTimer) clearTimeout(this.saveLayoutTimer);
+    this.saveLayoutTimer = setTimeout(() => {
+      this.saveLayoutTimer = null;
+      try {
+        fs.writeFileSync(
+          this.layoutStatePath,
+          JSON.stringify(
+            {
+              splitRatio: this.splitRatio,
+              isBrowserOpen: this.isBrowserOpen,
+              isSidebarOpen: this.isSidebarOpen,
+            },
+            null,
+            2,
+          ),
+          'utf8',
+        );
+      } catch {
+        // Ignore write errors
+      }
+    }, 200);
   }
 
   public getSnapshot(): TabsSnapshot {
@@ -100,6 +153,7 @@ export class TabManager {
     this.syncPaneAttachments();
     this.updateLayoutBounds();
     this.emitSidebarUpdated();
+    this.scheduleSaveLayoutState();
     return this.getSidebarState();
   }
 
@@ -111,6 +165,7 @@ export class TabManager {
     this.syncPaneAttachments();
     this.updateLayoutBounds();
     this.emitSidebarUpdated();
+    this.scheduleSaveLayoutState();
     return this.getSidebarState();
   }
 
@@ -120,6 +175,7 @@ export class TabManager {
       this.syncPaneAttachments();
       this.updateLayoutBounds();
       this.emitSidebarUpdated();
+      this.scheduleSaveLayoutState();
     }
     return this.getSidebarState();
   }
@@ -134,6 +190,7 @@ export class TabManager {
       this.splitRatio = (width - clampedSidebar) / width;
       this.updateLayoutBounds();
       this.emitSidebarUpdated();
+      this.scheduleSaveLayoutState();
     }
     return this.getSidebarState();
   }

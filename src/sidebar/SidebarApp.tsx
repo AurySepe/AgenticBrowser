@@ -23,8 +23,10 @@ import { NavigationDrawer, type SidebarViewMode } from './components/NavigationD
 import { SidebarHeader } from './components/SidebarHeader';
 
 const MODEL_STORAGE_KEY = 'agenticBrowser.selectedModelKey';
+const LAST_CHAT_STORAGE_KEY = 'agenticBrowser.lastChat';
 
 export default function SidebarApp() {
+  const bootstrappedRef = useRef(false);
   const [readyState, setReadyState] = useState<{ ready: boolean; error?: string }>({
     ready: false,
   });
@@ -126,17 +128,51 @@ export default function SidebarApp() {
         );
       }
 
-      if (projList.length > 0) {
-        const firstDir = projList[0].directory;
-        setActiveProjectDir(firstDir);
-        await window.opencodeAPI.subscribeDirectory(firstDir);
-        const sessions = await loadSessions(firstDir);
-        if (sessions.length > 0) {
-          setActiveSessionId(sessions[0].id);
-          await loadMessages(firstDir, sessions[0].id);
-        }
-        await refreshMcp(firstDir);
+      let savedChat: { directory?: string; sessionId?: string | null } | null = null;
+      try {
+        const raw = localStorage.getItem(LAST_CHAT_STORAGE_KEY);
+        if (raw) savedChat = JSON.parse(raw) as { directory?: string; sessionId?: string | null };
+      } catch {
+        savedChat = null;
       }
+
+      const isValidSavedDir = Boolean(
+        savedChat?.directory &&
+          (savedChat.directory === gDir ||
+            projList.some((p) => p.directory === savedChat?.directory)),
+      );
+      const targetDir = isValidSavedDir
+        ? savedChat!.directory!
+        : (projList[0]?.directory ?? gDir);
+
+      if (targetDir) {
+        setActiveProjectDir(targetDir);
+        await window.opencodeAPI.subscribeDirectory(targetDir);
+        const sessions =
+          targetDir === gDir
+            ? await window.opencodeAPI.listSessions(gDir)
+            : await loadSessions(targetDir);
+        if (cancelled) return;
+
+        const hasSavedSession =
+          savedChat?.directory === targetDir &&
+          typeof savedChat.sessionId === 'string' &&
+          sessions.some((s) => s.id === savedChat.sessionId);
+
+        const targetSessionId = hasSavedSession
+          ? savedChat!.sessionId!
+          : savedChat?.directory === targetDir && savedChat.sessionId === null
+            ? null
+            : (sessions[0]?.id ?? null);
+
+        if (targetSessionId) {
+          setActiveSessionId(targetSessionId);
+          await loadMessages(targetDir, targetSessionId);
+        }
+        await refreshMcp(targetDir);
+      }
+
+      bootstrappedRef.current = true;
     }
 
     void bootstrap();
@@ -146,8 +182,23 @@ export default function SidebarApp() {
   }, [loadMessages, loadSessions, refreshMcp]);
 
   useEffect(() => {
+    if (!bootstrappedRef.current || !activeProjectDir) return;
+    try {
+      localStorage.setItem(
+        LAST_CHAT_STORAGE_KEY,
+        JSON.stringify({ directory: activeProjectDir, sessionId: activeSessionId }),
+      );
+    } catch {
+      // Ignore storage errors
+    }
+  }, [activeProjectDir, activeSessionId]);
+
+  useEffect(() => {
     const unsubPageMcps = window.opencodeAPI.onPageMcpsUpdated((items) => {
       setPageMcps(items);
+      if (activeProjectDir) {
+        void refreshMcp(activeProjectDir);
+      }
     });
     const unsub = window.opencodeAPI.onEvent((ev) => {
       if (ev.directory !== activeProjectDir) return;
@@ -569,6 +620,13 @@ export default function SidebarApp() {
             onTextChange={setPromptText}
             onConsumePendingInsert={() => setPendingInsert(null)}
             onConsumePendingDraft={() => setPendingDraft(null)}
+            onRefreshResources={() => {
+              if (!activeProjectDir) return;
+              void window.opencodeAPI
+                .listResources(activeProjectDir)
+                .then(setResources)
+                .catch(() => {});
+            }}
             onPickFiles={() => {
               if (!activeProjectDir) return;
               void window.opencodeAPI.pickFiles(activeProjectDir).then((picked) => {

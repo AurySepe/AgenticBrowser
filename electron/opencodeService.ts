@@ -283,7 +283,8 @@ export class OpenCodeService {
         title: formatSessionTitle(s.title),
         directory: s.directory,
         updatedAt: s.time.updated,
-      }));
+      }))
+      .sort((a, b) => b.updatedAt - a.updatedAt);
   }
 
   public async createSession(directory: string, title?: string): Promise<OpenCodeSessionItem> {

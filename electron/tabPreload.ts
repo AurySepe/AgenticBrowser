@@ -17,6 +17,7 @@ export interface PagePromptPayload {
 
 let activeHandler: MessageHandler | null = null;
 let isRegistered = false;
+let activeConnectionId = 0;
 
 ipcRenderer.on('page-mcp:to-page', (_event, msg: unknown) => {
   if (activeHandler) {
@@ -26,6 +27,7 @@ ipcRenderer.on('page-mcp:to-page', (_event, msg: unknown) => {
 
 contextBridge.exposeInMainWorld('agenticMcp', {
   connect(meta: { name: string }, onMessage: MessageHandler) {
+    const connId = ++activeConnectionId;
     activeHandler = onMessage;
     isRegistered = true;
     ipcRenderer.send('page-mcp:register', {
@@ -34,11 +36,11 @@ contextBridge.exposeInMainWorld('agenticMcp', {
 
     return {
       send(msg: unknown) {
-        if (!isRegistered) return;
+        if (!isRegistered || activeConnectionId !== connId) return;
         ipcRenderer.send('page-mcp:message', msg);
       },
       disconnect() {
-        if (!isRegistered) return;
+        if (!isRegistered || activeConnectionId !== connId) return;
         isRegistered = false;
         activeHandler = null;
         ipcRenderer.send('page-mcp:unregister');

@@ -46,6 +46,7 @@ export class PageMcpBridge {
   private hostAdapter: PageMcpHostAdapter | null = null;
   private onChangeCallback: ((items: PageMcpItem[]) => void) | null = null;
   private readonly inflightOps = new Set<Promise<void>>();
+  private readonly refreshTimers = new Map<string, NodeJS.Timeout>();
   private readonly internalPending = new Map<
     string,
     { resolve: (msg: unknown) => void; timer: NodeJS.Timeout }
@@ -71,6 +72,10 @@ export class PageMcpBridge {
   }
 
   public stop(): void {
+    for (const timer of this.refreshTimers.values()) {
+      clearTimeout(timer);
+    }
+    this.refreshTimers.clear();
     for (const tabId of Array.from(this.entriesByTab.keys())) {
       void this.unregisterTab(tabId);
     }
@@ -280,6 +285,13 @@ export class PageMcpBridge {
         sseRes.write(serialized);
       }
     }
+
+    if (obj?.method === 'notifications/tools/list_changed') {
+      this.scheduleEntryRefresh(tabId);
+      this.emitChange();
+    } else if (obj?.method === 'notifications/resources/list_changed') {
+      this.emitChange();
+    }
   }
 
   public async unregisterFromSender(sender: WebContents): Promise<void> {
@@ -307,6 +319,11 @@ export class PageMcpBridge {
   }
 
   public async unregisterTab(tabId: string): Promise<void> {
+    const refreshTimer = this.refreshTimers.get(tabId);
+    if (refreshTimer) {
+      clearTimeout(refreshTimer);
+      this.refreshTimers.delete(tabId);
+    }
     const entry = this.entriesByTab.get(tabId);
     if (!entry) return;
     this.entriesByTab.delete(tabId);
@@ -336,6 +353,48 @@ export class PageMcpBridge {
         }
       }
     })();
+    this.inflightOps.add(op);
+    try {
+      await op;
+    } finally {
+      this.inflightOps.delete(op);
+    }
+  }
+
+  private scheduleEntryRefresh(tabId: string): void {
+    const existing = this.refreshTimers.get(tabId);
+    if (existing) clearTimeout(existing);
+    const timer = setTimeout(() => {
+      this.refreshTimers.delete(tabId);
+      void this.refreshEntry(tabId);
+    }, 100);
+    this.refreshTimers.set(tabId, timer);
+  }
+
+  private async refreshEntry(tabId: string): Promise<void> {
+    const entry = this.entriesByTab.get(tabId);
+    if (!entry || !entry.enabled || entry.webContents.isDestroyed() || !this.hostAdapter) return;
+    if (entry.pending.size > 0) {
+      this.scheduleEntryRefresh(tabId);
+      return;
+    }
+
+    const dirs = Array.from(
+      new Set([...entry.attachedDirs, ...this.hostAdapter.getActiveDirectories()]),
+    );
+    const op = (async () => {
+      for (const dir of dirs) {
+        if (!entry.enabled || entry.webContents.isDestroyed() || this.entriesByTab.get(tabId) !== entry) {
+          return;
+        }
+        if (entry.attachedDirs.has(dir)) {
+          await this.hostAdapter!.detachMcp(entry.uniqueName, dir).catch(() => {});
+          entry.attachedDirs.delete(dir);
+        }
+        await this.attachEntryToDirectory(entry, dir);
+      }
+    })();
+
     this.inflightOps.add(op);
     try {
       await op;
