@@ -2,14 +2,9 @@ import { useQuery } from "@tanstack/react-query";
 import { useAtomValue } from "jotai";
 import { AnimatePresence, motion } from "motion/react";
 import {
-  BedDouble,
   Calendar,
-  Check,
-  Cloud,
-  CloudRain,
   Columns3,
   Compass,
-  Landmark,
   List,
   Lock,
   LogOut,
@@ -17,17 +12,10 @@ import {
   Maximize2,
   Navigation,
   Paperclip,
-  Plane,
   Plus,
   Sparkles,
-  Sun,
-  Tag,
   Trash2,
-  Trees,
-  Utensils,
   Wand2,
-  Wind,
-  X,
 } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
 import type { ActivityCategory, WeatherType } from "../../api/client.js";
@@ -38,76 +26,20 @@ import {
   activeTripIdAtom,
   selectedActivityIdAtom,
 } from "../../state/tripAtoms.js";
+import { AllDaysGrid } from "./AllDaysGrid.js";
 import { LisbonRouteMap } from "./LisbonRouteMap.js";
-
-const WEATHER_ORDER: WeatherType[] = ["SUNNY", "CLOUDY", "RAINY", "WINDY"];
-
-const WEATHER_META: Record<WeatherType, { label: string; badge: string }> = {
-  SUNNY: { label: "Sunny", badge: "bg-amber-50 text-amber-800 border-amber-200" },
-  CLOUDY: { label: "Cloudy", badge: "bg-stone-100 text-stone-700 border-stone-200" },
-  RAINY: { label: "Rainy", badge: "bg-sky-50 text-sky-800 border-sky-200" },
-  WINDY: { label: "Windy", badge: "bg-teal-50 text-teal-800 border-teal-200" },
-};
-
-function WeatherIcon({
-  weather,
-  className = "h-4 w-4",
-}: {
-  weather: WeatherType;
-  className?: string;
-}) {
-  if (weather === "RAINY") return <CloudRain className={`${className} text-sky-600`} />;
-  if (weather === "CLOUDY") return <Cloud className={`${className} text-stone-500`} />;
-  if (weather === "WINDY") return <Wind className={`${className} text-teal-600`} />;
-  return <Sun className={`${className} text-amber-500`} />;
-}
-
-const CATEGORY_LABELS: Record<ActivityCategory, string> = {
-  FOOD: "Dining",
-  MUSEUM: "Culture",
-  OUTDOOR: "Outdoor",
-  TRANSPORT: "Transit",
-  STAY: "Stay",
-  OTHER: "Other",
-};
-
-function parseMinutes(hhmm: string): number | null {
-  const match = hhmm.trim().match(/^(\d{1,2}):(\d{2})$/);
-  if (!match) return null;
-  const h = Number(match[1]);
-  const m = Number(match[2]);
-  if (!Number.isFinite(h) || !Number.isFinite(m) || h > 23 || m > 59) return null;
-  return h * 60 + m;
-}
-
-function formatMinutes(totalMinutes: number): string {
-  if (totalMinutes <= 0) return "";
-  const hours = Math.floor(totalMinutes / 60);
-  const mins = totalMinutes % 60;
-  if (hours > 0 && mins > 0) return `${String(hours)}h ${String(mins)}m`;
-  if (hours > 0) return `${String(hours)}h`;
-  return `${String(mins)}m`;
-}
-
-function sortByTime<T extends { startTime: string; endTime: string }>(items: T[]): T[] {
-  return [...items].sort((a, b) => {
-    const aStart = parseMinutes(a.startTime) ?? 9999;
-    const bStart = parseMinutes(b.startTime) ?? 9999;
-    if (aStart !== bStart) return aStart - bStart;
-    const aEnd = parseMinutes(a.endTime) ?? 9999;
-    const bEnd = parseMinutes(b.endTime) ?? 9999;
-    return aEnd - bEnd;
-  });
-}
-
-function CategoryIcon({ category }: { category: ActivityCategory }) {
-  if (category === "FOOD") return <Utensils className="h-3.5 w-3.5" />;
-  if (category === "MUSEUM") return <Landmark className="h-3.5 w-3.5" />;
-  if (category === "OUTDOOR") return <Trees className="h-3.5 w-3.5" />;
-  if (category === "TRANSPORT") return <Plane className="h-3.5 w-3.5" />;
-  if (category === "STAY") return <BedDouble className="h-3.5 w-3.5" />;
-  return <Tag className="h-3.5 w-3.5" />;
-}
+import { MapModal } from "./MapModal.js";
+import { PreTripChecklist } from "./PreTripChecklist.js";
+import {
+  CATEGORY_LABELS,
+  CategoryIcon,
+  WEATHER_META,
+  WEATHER_ORDER,
+  WeatherIcon,
+  formatMinutes,
+  parseMinutes,
+  sortByTime,
+} from "./tripUiMeta.js";
 
 export function TripWorkspace() {
   const user = useAtomValue(authUserAtom);
@@ -128,8 +60,6 @@ export function TripWorkspace() {
   const [newActCat, setNewActCat] = useState<ActivityCategory>("OUTDOOR");
   const [newActBooked, setNewActBooked] = useState(false);
   const [activityError, setActivityError] = useState<string | null>(null);
-  const [newCheckLabel, setNewCheckLabel] = useState("");
-  const [newCheckCat, setNewCheckCat] = useState("To Book");
 
   const tripsQuery = useQuery({
     queryKey: ["trips"],
@@ -176,17 +106,6 @@ export function TripWorkspace() {
     }
   };
 
-  const handleAddChecklist = async (e: FormEvent) => {
-    e.preventDefault();
-    if (!trip || !newCheckLabel.trim()) return;
-    await tripBusinessPort.addChecklistItem({
-      tripId: trip.id,
-      label: newCheckLabel.trim(),
-      category: newCheckCat,
-    });
-    setNewCheckLabel("");
-  };
-
   const cycleWeather = async (dayId: string, current: WeatherType) => {
     const idx = WEATHER_ORDER.indexOf(current);
     const next = WEATHER_ORDER[(idx + 1) % WEATHER_ORDER.length] ?? "SUNNY";
@@ -215,7 +134,6 @@ export function TripWorkspace() {
     .filter((a) => a.booked)
     .reduce((sum, a) => sum + a.estimatedCost, 0);
   const flexibleCost = trip.totalEstimatedCost - bookedCost;
-  const checklistDone = trip.checklist.filter((c) => c.checked).length;
 
   const routeStops = sortByTime(activeDay?.activities ?? []).filter(
     (a) => a.location.trim().length > 0,
@@ -366,154 +284,20 @@ export function TripWorkspace() {
 
           {/* MODE 1: ALL DAYS OVERVIEW */}
           {viewMode === "overview" ? (
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-start">
-              {trip.days.map((day) => {
-                const isSelectedDay = day.id === activeDay?.id;
-                const dayTotal = day.activities.reduce((sum, a) => sum + a.estimatedCost, 0);
-                return (
-                  <div
-                    key={day.id}
-                    className={`rounded-3xl border bg-white p-4 transition shadow-[0_10px_30px_-20px_rgba(31,26,23,0.12)] ${
-                      isSelectedDay ? "border-[#D95D39]/70 ring-1 ring-[#D95D39]/15" : "border-[#E8DFD3]"
-                    }`}
-                  >
-                    <div className="flex items-start justify-between gap-2 pb-3 border-b border-[#F0E8DD]">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          tripBusinessPort.selectDay(day.id);
-                          setViewMode("day");
-                        }}
-                        className="text-left group cursor-pointer min-w-0 flex-1"
-                      >
-                        <div className="text-[10px] font-bold uppercase tracking-wider text-[#D95D39]">
-                          Day {day.dayNumber} · {day.date}
-                        </div>
-                        <h3 className="font-editorial text-base font-semibold text-[#1F1A17] group-hover:text-[#D95D39] truncate">
-                          {day.title}
-                        </h3>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void cycleWeather(day.id, day.weather)}
-                        className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold shrink-0 cursor-pointer ${WEATHER_META[day.weather].badge}`}
-                        title="Click to change weather"
-                      >
-                        <WeatherIcon weather={day.weather} className="h-3 w-3" />
-                        {WEATHER_META[day.weather].label}
-                      </button>
-                    </div>
-
-                    <div className="mt-3 space-y-2.5">
-                      <AnimatePresence initial={false} mode="popLayout">
-                        {day.activities.length === 0 ? (
-                          <motion.div
-                            key="empty"
-                            initial={{ opacity: 0 }}
-                            animate={{ opacity: 1 }}
-                            exit={{ opacity: 0, transition: { duration: 0.15 } }}
-                            className="rounded-xl border border-dashed border-[#E5DBCE] p-4 text-center text-[11px] text-[#9A8C80]"
-                          >
-                            No activities yet
-                          </motion.div>
-                        ) : (
-                          sortByTime(day.activities).map((act) => {
-                            const catLabel = CATEGORY_LABELS[act.category];
-                            const isSelected = act.id === selectedActivityId;
-                            return (
-                              <motion.div
-                                key={act.id}
-                                layout
-                                initial={{
-                                  opacity: 0,
-                                  y: -16,
-                                  scale: 0.88,
-                                }}
-                                animate={{
-                                  opacity: 1,
-                                  y: 0,
-                                  scale: [0.88, 1.04, 1],
-                                  boxShadow: [
-                                    "0 0 0 0px rgba(217, 93, 57, 0)",
-                                    "0 0 0 4px rgba(217, 93, 57, 0.55), 0 12px 24px -8px rgba(217, 93, 57, 0.3)",
-                                    "0 0 0 0px rgba(217, 93, 57, 0)",
-                                  ],
-                                  backgroundColor: ["#FFE8D9", "#FFF3EB", "#FCF9F5"],
-                                }}
-                                exit={{
-                                  opacity: 0,
-                                  scale: 0.88,
-                                  backgroundColor: "rgba(244, 63, 94, 0.16)",
-                                  transition: { duration: 0.22, ease: "easeIn" },
-                                }}
-                                transition={{
-                                  opacity: { duration: 0.25 },
-                                  y: { duration: 0.35, ease: "easeOut" },
-                                  scale: { duration: 0.42, times: [0, 0.55, 1], ease: "easeOut" },
-                                  boxShadow: { duration: 1.15, times: [0, 0.28, 1], ease: "easeOut" },
-                                  backgroundColor: { duration: 1.15, times: [0, 0.28, 1], ease: "easeOut" },
-                                  layout: { duration: 0.3, ease: "easeInOut" },
-                                }}
-                                onClick={() => {
-                                  tripBusinessPort.selectDay(day.id);
-                                  tripBusinessPort.selectActivity(isSelected ? null : act.id);
-                                }}
-                                className={`rounded-xl border p-3 transition-colors cursor-pointer ${
-                                  isSelected
-                                    ? "border-[#D95D39] bg-[#FFFBF8]"
-                                    : "border-[#EFE7DC] bg-[#FCF9F5] hover:bg-white hover:border-[#D7C9B8]"
-                                }`}
-                              >
-                                <div className="flex items-center justify-between gap-1 text-[10px] text-[#7A6D62] tabular-nums">
-                                  <span className="font-semibold">
-                                    {act.startTime}–{act.endTime}
-                                  </span>
-                                  <span className="font-bold text-[#1F1A17]">
-                                    {act.estimatedCost > 0
-                                      ? `${act.estimatedCost} ${trip.currency}`
-                                      : "Free"}
-                                  </span>
-                                </div>
-                                <div className="mt-1 text-xs font-semibold text-[#1F1A17] leading-snug">
-                                  {act.title}
-                                </div>
-                                <div className="mt-1.5 flex items-center justify-between gap-1">
-                                  <span className="text-[10px] text-[#8A7D72] truncate">
-                                    {act.location || catLabel}
-                                  </span>
-                                  {act.booked && (
-                                    <Lock
-                                      className="h-3 w-3 text-emerald-700 shrink-0"
-                                      aria-label="Confirmed Booking"
-                                    />
-                                  )}
-                                </div>
-                              </motion.div>
-                            );
-                          })
-                        )}
-                      </AnimatePresence>
-                    </div>
-
-                    <div className="mt-3 pt-2.5 border-t border-[#F0E8DD] flex items-center justify-between text-[11px]">
-                      <span className="font-semibold text-[#5C5149] tabular-nums">
-                        {dayTotal} {trip.currency}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          tripBusinessPort.selectDay(day.id);
-                          setViewMode("day");
-                        }}
-                        className="font-semibold text-[#1F7A7A] hover:underline cursor-pointer"
-                      >
-                        Open timeline →
-                      </button>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
+            <AllDaysGrid
+              trip={trip}
+              activeDayId={activeDay?.id ?? null}
+              selectedActivityId={selectedActivityId}
+              onOpenDay={(dayId) => {
+                tripBusinessPort.selectDay(dayId);
+                setViewMode("day");
+              }}
+              onSelectActivity={(dayId, activityId) => {
+                tripBusinessPort.selectDay(dayId);
+                tripBusinessPort.selectActivity(activityId);
+              }}
+              onCycleWeather={(dayId, weather) => void cycleWeather(dayId, weather)}
+            />
           ) : (
             /* MODE 2: DAY FOCUS TIMELINE */
             <>
@@ -909,134 +693,7 @@ export function TripWorkspace() {
 
         {/* Right Column: Pre-Trip Prep & Day Route Flow */}
         <aside className="lg:col-span-4 flex flex-col gap-5">
-          {/* Pre-Trip Prep Card */}
-          <div className="rounded-3xl border border-[#E8DFD3] bg-white p-5 shadow-[0_12px_35px_-20px_rgba(31,26,23,0.1)]">
-            <div className="flex items-start justify-between gap-2 mb-3">
-              <div>
-                <h2 className="font-editorial text-lg font-semibold text-[#1F1A17]">
-                  Pre-Trip Prep
-                </h2>
-                <p className="text-[11px] text-[#8A7D72]">
-                  Things to book, buy, or arrange ahead ({checklistDone}/{trip.checklist.length})
-                </p>
-              </div>
-              {chatAvailable && (
-                <button
-                  type="button"
-                  onClick={() => agentChatPort.draftPrepSuggestions(trip)}
-                  className="inline-flex items-center gap-1 rounded-full border border-[#1F7A7A]/30 bg-[#1F7A7A]/10 px-2.5 py-1 text-[10px] font-semibold text-[#1F7A7A] hover:bg-[#1F7A7A]/15 shrink-0 cursor-pointer"
-                  title="Ask agent to suggest missing pre-trip preparations"
-                >
-                  <Sparkles className="h-3 w-3" />
-                  Suggest
-                </button>
-              )}
-            </div>
-
-            <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
-              <AnimatePresence initial={false} mode="popLayout">
-                {trip.checklist.map((item) => (
-                  <motion.div
-                    key={item.id}
-                    layout
-                    initial={{ opacity: 0, y: -12, scale: 0.9 }}
-                    animate={{
-                      opacity: 1,
-                      y: 0,
-                      scale: [0.9, 1.03, 1],
-                      boxShadow: [
-                        "0 0 0 0px rgba(31, 122, 122, 0)",
-                        "0 0 0 3px rgba(31, 122, 122, 0.45)",
-                        "0 0 0 0px rgba(31, 122, 122, 0)",
-                      ],
-                    }}
-                    exit={{
-                      opacity: 0,
-                      scale: 0.9,
-                      transition: { duration: 0.2, ease: "easeIn" },
-                    }}
-                    transition={{
-                      opacity: { duration: 0.22 },
-                      y: { duration: 0.3, ease: "easeOut" },
-                      scale: { duration: 0.38, times: [0, 0.55, 1], ease: "easeOut" },
-                      boxShadow: { duration: 0.95, times: [0, 0.3, 1], ease: "easeOut" },
-                      layout: { duration: 0.28, ease: "easeInOut" },
-                    }}
-                    className="flex items-center justify-between gap-2 rounded-xl border border-[#F0E8DD] bg-[#FCF9F5] px-3 py-2"
-                  >
-                  <button
-                    type="button"
-                    onClick={() =>
-                      void tripBusinessPort.toggleChecklistItem(item.id, !item.checked)
-                    }
-                    className="flex items-center gap-2.5 text-left text-xs text-[#1F1A17] cursor-pointer min-w-0 flex-1"
-                  >
-                    <span
-                      className={`flex h-4.5 w-4.5 shrink-0 items-center justify-center rounded-md border transition ${
-                        item.checked
-                          ? "bg-[#1F7A7A] border-[#1F7A7A] text-white"
-                          : "bg-white border-[#D7C9B8]"
-                      }`}
-                    >
-                      {item.checked && <Check className="h-3 w-3" />}
-                    </span>
-                    <div className="min-w-0 flex-1">
-                      <div
-                        className={
-                          item.checked ? "line-through text-[#9A8C80]" : "font-medium truncate"
-                        }
-                      >
-                        {item.label}
-                      </div>
-                      <span className="text-[10px] text-[#8A7D72]">{item.category}</span>
-                    </div>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void tripBusinessPort.deleteChecklistItem(item.id)}
-                    className="text-[#B5A89C] hover:text-rose-600 cursor-pointer"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </button>
-                  </motion.div>
-                ))}
-              </AnimatePresence>
-            </div>
-
-            <form onSubmit={(e) => void handleAddChecklist(e)} className="mt-3.5 space-y-2">
-              <div className="flex gap-2">
-                <input
-                  type="text"
-                  value={newCheckLabel}
-                  onChange={(e) => setNewCheckLabel(e.target.value)}
-                  placeholder="Add pre-trip task..."
-                  className="flex-1 rounded-xl border border-[#DFD5C7] bg-[#FCF9F5] px-3 py-2 text-xs text-[#1F1A17] focus:border-[#D95D39] focus:bg-white focus:outline-none"
-                />
-                <button
-                  type="submit"
-                  className="rounded-xl bg-[#1F1A17] px-3 py-2 text-white hover:bg-[#3A312C] cursor-pointer"
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                </button>
-              </div>
-              <div className="flex gap-1.5">
-                {["To Book", "To Buy", "Admin"].map((cat) => (
-                  <button
-                    key={cat}
-                    type="button"
-                    onClick={() => setNewCheckCat(cat)}
-                    className={`rounded-full px-2.5 py-0.5 text-[10px] font-semibold transition cursor-pointer ${
-                      newCheckCat === cat
-                        ? "bg-[#D95D39]/15 text-[#B44727]"
-                        : "bg-[#F4EDE3] text-[#7A6D62] hover:text-[#1F1A17]"
-                    }`}
-                  >
-                    {cat}
-                  </button>
-                ))}
-              </div>
-            </form>
-          </div>
+          <PreTripChecklist trip={trip} chatAvailable={chatAvailable} />
 
           {/* Day Route Map Card */}
           {activeDay && (
@@ -1115,159 +772,14 @@ export function TripWorkspace() {
 
       {/* Large Map Modal */}
       {mapModalOpen && (
-        <div
-          className="fixed inset-0 z-40 flex items-center justify-center bg-[#1F1A17]/55 p-4 sm:p-6 backdrop-blur-xs"
-          onClick={() => setMapModalOpen(false)}
-        >
-          <div
-            className="w-full max-w-4xl max-h-[92vh] overflow-y-auto rounded-3xl border border-[#E8DFD3] bg-white p-5 sm:p-6 shadow-2xl space-y-4"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <h2 className="font-editorial text-xl font-semibold text-[#1F1A17]">
-                  {trip.destination} — Interactive Route Map
-                </h2>
-                <p className="text-xs text-[#8A7D72]">
-                  Click any pin to inspect an activity or send it directly to your AI agent
-                </p>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => setMapDayFilter("ALL")}
-                  className={`rounded-full px-3 py-1 text-xs font-semibold transition cursor-pointer ${
-                    mapDayFilter === "ALL"
-                      ? "bg-[#1F1A17] text-white"
-                      : "bg-[#F4EDE3] text-[#5C5149] hover:bg-[#EAE0D3]"
-                  }`}
-                >
-                  All Days
-                </button>
-                {trip.days.map((d) => (
-                  <button
-                    key={d.id}
-                    type="button"
-                    onClick={() => {
-                      setMapDayFilter(d.id);
-                      tripBusinessPort.selectDay(d.id);
-                    }}
-                    className={`rounded-full px-3 py-1 text-xs font-semibold transition cursor-pointer ${
-                      mapDayFilter === d.id
-                        ? "bg-[#D95D39] text-white"
-                        : "bg-[#F4EDE3] text-[#5C5149] hover:bg-[#EAE0D3]"
-                    }`}
-                  >
-                    Day {d.dayNumber}
-                  </button>
-                ))}
-                <button
-                  type="button"
-                  onClick={() => setMapModalOpen(false)}
-                  className="ml-2 rounded-full border border-[#E5DBCE] bg-[#FAF6F0] p-1.5 text-[#5C5149] hover:bg-[#EFE7DC] hover:text-[#1F1A17] cursor-pointer"
-                  title="Close map"
-                >
-                  <X className="h-4 w-4" />
-                </button>
-              </div>
-            </div>
-
-            <LisbonRouteMap
-              routes={trip.days
-                .filter((d) => mapDayFilter === "ALL" || d.id === mapDayFilter)
-                .map((d) => ({
-                  dayId: d.id,
-                  dayNumber: d.dayNumber,
-                  title: d.title,
-                  activities: sortByTime(d.activities),
-                }))}
-              selectedActivityId={selectedActivityId}
-              onSelectActivity={(actId, dayId) => {
-                tripBusinessPort.selectDay(dayId);
-                tripBusinessPort.selectActivity(actId === selectedActivityId ? null : actId);
-              }}
-              showTooltip={false}
-            />
-
-            {(() => {
-              const selectedPair = trip.days
-                .flatMap((d) => d.activities.map((a) => ({ day: d, act: a })))
-                .find((pair) => pair.act.id === selectedActivityId);
-              if (!selectedPair) {
-                return (
-                  <div className="rounded-2xl border border-dashed border-[#E5DBCE] bg-[#FCF9F5] px-4 py-3 text-xs text-[#8A7D72]">
-                    Select a pin on the map to inspect details, attach it to chat, or ask for an
-                    alternative.
-                  </div>
-                );
-              }
-              const { day, act } = selectedPair;
-              return (
-                <div className="rounded-2xl border border-[#D95D39]/50 bg-[#FFFBF8] p-4 flex flex-wrap items-center justify-between gap-3">
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-2 text-[11px] text-[#7A6D62] tabular-nums mb-1">
-                      <span className="font-bold text-[#D95D39]">Day {day.dayNumber}</span>
-                      <span>
-                        {act.startTime}–{act.endTime}
-                      </span>
-                      <span className="rounded-full bg-[#F4EDE3] px-2 py-0.5 text-[10px] font-semibold text-[#5C5149]">
-                        {CATEGORY_LABELS[act.category]}
-                      </span>
-                      {act.booked && (
-                        <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 border border-emerald-200 px-2 py-0.5 text-[10px] font-semibold text-emerald-800">
-                          <Lock className="h-2.5 w-2.5" />
-                          Booked
-                        </span>
-                      )}
-                    </div>
-                    <div className="text-sm font-bold text-[#1F1A17]">{act.title}</div>
-                    {act.location && (
-                      <div className="text-xs text-[#7A6D62] flex items-center gap-1 mt-0.5">
-                        <MapPin className="h-3 w-3" />
-                        {act.location}
-                      </div>
-                    )}
-                  </div>
-
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    <span className="rounded-lg bg-white border border-[#EBE2D6] px-2.5 py-1 text-xs font-bold text-[#1F1A17] tabular-nums mr-1">
-                      {act.estimatedCost > 0 ? `${act.estimatedCost} ${trip.currency}` : "Free"}
-                    </span>
-                    {chatAvailable && (
-                      <>
-                        <button
-                          type="button"
-                          onClick={() => agentChatPort.attachActivity(trip, day, act)}
-                          className="rounded-lg border border-[#E5DBCE] bg-white p-1.5 text-[#6E6259] hover:text-[#D95D39] cursor-pointer"
-                          title="Attach to chat"
-                        >
-                          <Paperclip className="h-3.5 w-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => agentChatPort.draftAlternativeActivity(trip, day, act)}
-                          className="inline-flex items-center gap-1 rounded-lg border border-[#E5DBCE] bg-white px-2.5 py-1 text-xs font-medium text-[#4A4038] hover:text-[#D95D39] cursor-pointer"
-                        >
-                          <Wand2 className="h-3 w-3" />
-                          Alternative
-                        </button>
-                      </>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => void tripBusinessPort.deleteActivity(act.id)}
-                      className="rounded-lg p-1.5 text-[#9A8C80] hover:bg-rose-50 hover:text-rose-600 cursor-pointer"
-                      title="Delete activity"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                </div>
-              );
-            })()}
-          </div>
-        </div>
+        <MapModal
+          trip={trip}
+          dayFilter={mapDayFilter}
+          selectedActivityId={selectedActivityId}
+          chatAvailable={chatAvailable}
+          onChangeDayFilter={setMapDayFilter}
+          onClose={() => setMapModalOpen(false)}
+        />
       )}
     </div>
   );

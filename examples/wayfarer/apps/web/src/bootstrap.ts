@@ -39,7 +39,7 @@ export function bootstrapApp(): void {
         plugin: defaultTripMcpPlugin,
       });
     } catch (error) {
-      console.error("[TripPlannerMCP] Failed to start browser MCP server:", error);
+      console.error("[WayfarerMCP] Failed to start browser MCP server:", error);
     }
   })();
 }

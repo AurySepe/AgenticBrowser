@@ -11,117 +11,17 @@ import {
   Plus,
   Search,
   Sparkles,
-  Trash2,
   TrendingDown,
   TrendingUp,
 } from "lucide-react";
 import { useState, type FormEvent } from "react";
-import type { CategoryBreakdownDto, ExpenseCategory, ExpenseStatus } from "../../api/client.js";
+import type { ExpenseCategory, ExpenseStatus } from "../../api/client.js";
 import { budgetBusinessPort } from "../../bootstrap.js";
 import { agentChatPort } from "../../business/agentChatPort.js";
 import { categoryFilterAtom, statusFilterAtom } from "../../state/budgetAtoms.js";
-
-const CATEGORIES: ExpenseCategory[] = [
-  "ACCOMMODATION",
-  "FOOD",
-  "TRAVEL",
-  "TRANSPORT",
-  "UTILITIES",
-  "ENTERTAINMENT",
-  "OTHER",
-];
-
-const CATEGORY_COLORS: Record<ExpenseCategory, { hex: string; badge: string; label: string }> = {
-  ACCOMMODATION: { hex: "#2563EB", badge: "bg-blue-50 text-blue-700 border-blue-200", label: "Housing & Stay" },
-  FOOD: { hex: "#F59E0B", badge: "bg-amber-50 text-amber-800 border-amber-200", label: "Food & Dining" },
-  TRAVEL: { hex: "#0D9488", badge: "bg-teal-50 text-teal-700 border-teal-200", label: "Travel" },
-  TRANSPORT: { hex: "#6366F1", badge: "bg-indigo-50 text-indigo-700 border-indigo-200", label: "Transport" },
-  UTILITIES: { hex: "#64748B", badge: "bg-slate-100 text-slate-700 border-slate-200", label: "Utilities" },
-  ENTERTAINMENT: { hex: "#EC4899", badge: "bg-pink-50 text-pink-700 border-pink-200", label: "Leisure" },
-  OTHER: { hex: "#94A3B8", badge: "bg-slate-100 text-slate-600 border-slate-200", label: "Other" },
-};
-
-function SpendingDonut({
-  categories,
-  totalSpent,
-  currency,
-}: {
-  categories: CategoryBreakdownDto[];
-  totalSpent: number;
-  currency: string;
-}) {
-  const nonZero = categories.filter((c) => c.spentAmount > 0);
-  const radius = 52;
-  const circumference = 2 * Math.PI * radius;
-  let offset = 0;
-
-  return (
-    <div className="flex items-center gap-5">
-      <div className="relative h-32 w-32 shrink-0">
-        <svg viewBox="0 0 128 128" className="h-full w-full -rotate-90">
-          <circle
-            cx="64"
-            cy="64"
-            r={radius}
-            fill="none"
-            stroke="#E2E8F0"
-            strokeWidth="14"
-          />
-          {nonZero.map((cat) => {
-            const share = totalSpent > 0 ? cat.spentAmount / totalSpent : 0;
-            const dash = share * circumference;
-            const currentOffset = offset;
-            offset += dash;
-            return (
-              <circle
-                key={cat.category}
-                cx="64"
-                cy="64"
-                r={radius}
-                fill="none"
-                stroke={CATEGORY_COLORS[cat.category].hex}
-                strokeWidth="14"
-                strokeDasharray={`${String(dash)} ${String(circumference - dash)}`}
-                strokeDashoffset={-currentOffset}
-              />
-            );
-          })}
-        </svg>
-        <div className="absolute inset-0 flex flex-col items-center justify-center text-center">
-          <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-            Total
-          </span>
-          <span className="font-mono-num text-sm font-bold text-slate-900">
-            {totalSpent.toFixed(0)}
-          </span>
-          <span className="text-[10px] text-slate-400">{currency}</span>
-        </div>
-      </div>
-
-      <div className="flex-1 grid grid-cols-1 gap-1.5 min-w-0">
-        {nonZero.slice(0, 5).map((cat) => {
-          const sharePct = totalSpent > 0 ? Math.round((cat.spentAmount / totalSpent) * 100) : 0;
-          return (
-            <div key={cat.category} className="flex items-center justify-between text-xs gap-2">
-              <span className="flex items-center gap-2 min-w-0">
-                <span
-                  className="h-2.5 w-2.5 rounded-xs shrink-0"
-                  style={{ backgroundColor: CATEGORY_COLORS[cat.category].hex }}
-                />
-                <span className="text-slate-600 truncate">
-                  {CATEGORY_COLORS[cat.category].label}
-                </span>
-              </span>
-              <span className="font-mono-num font-semibold text-slate-800 shrink-0">
-                {sharePct}%
-              </span>
-            </div>
-          );
-        })}
-      </div>
-    </div>
-  );
-}
+import { CATEGORIES, CATEGORY_COLORS } from "./budgetMeta.js";
+import { ExpenseRow } from "./ExpenseRow.js";
+import { SpendingDonut } from "./SpendingDonut.js";
 
 export function BudgetWorkspace() {
   const [statusFilter, setStatusFilter] = useAtom(statusFilterAtom);
@@ -609,101 +509,20 @@ export function BudgetWorkspace() {
                     No matching expenses found.
                   </motion.div>
                 ) : (
-                  filteredExpenses.map((exp) => {
-                    const meta = CATEGORY_COLORS[exp.category];
-                    return (
-                      <motion.div
-                        key={exp.id}
-                        layout
-                        initial={{
-                          opacity: 0,
-                          x: -24,
-                          scale: 0.94,
-                        }}
-                        animate={{
-                          opacity: 1,
-                          x: 0,
-                          scale: [0.94, 1.02, 1],
-                          backgroundColor: [
-                            "rgba(37, 99, 235, 0.24)",
-                            "rgba(37, 99, 235, 0.14)",
-                            "rgba(255, 255, 255, 0)",
-                          ],
-                          boxShadow: [
-                            "inset 5px 0 0 #2563EB",
-                            "inset 5px 0 0 #2563EB",
-                            "inset 0px 0 0 rgba(37, 99, 235, 0)",
-                          ],
-                        }}
-                        exit={{
-                          opacity: 0,
-                          x: 24,
-                          scale: 0.94,
-                          backgroundColor: "rgba(244, 63, 94, 0.18)",
-                          transition: { duration: 0.22, ease: "easeIn" },
-                        }}
-                        transition={{
-                          opacity: { duration: 0.24 },
-                          x: { duration: 0.34, ease: "easeOut" },
-                          scale: { duration: 0.4, times: [0, 0.55, 1], ease: "easeOut" },
-                          backgroundColor: { duration: 1.2, times: [0, 0.35, 1], ease: "easeOut" },
-                          boxShadow: { duration: 1.2, times: [0, 0.35, 1], ease: "easeOut" },
-                          layout: { duration: 0.3, ease: "easeInOut" },
-                        }}
-                        className="flex items-center justify-between gap-3 px-4 sm:px-5 py-3 hover:bg-slate-50/80 transition-colors"
-                      >
-                        <div className="min-w-0 flex-1">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="text-sm font-semibold text-slate-900 truncate">
-                              {exp.title}
-                            </span>
-                            <span
-                              className={`rounded-md border px-2 py-0.5 text-[10px] font-semibold ${meta.badge}`}
-                            >
-                              {meta.label}
-                            </span>
-                          </div>
-                          <div className="text-[11px] text-slate-400 mt-0.5 font-mono-num">
-                            {exp.date}
-                            {exp.notes ? (
-                              <span className="font-sans text-slate-500"> · {exp.notes}</span>
-                            ) : null}
-                          </div>
-                        </div>
-
-                        <div className="flex items-center gap-2.5 shrink-0">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              void budgetBusinessPort.updateExpense({
-                                expenseId: exp.id,
-                                status: exp.status === "PAID" ? "PLANNED" : "PAID",
-                              })
-                            }
-                            className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold transition cursor-pointer ${
-                              exp.status === "PAID"
-                                ? "bg-blue-50 text-blue-700 hover:bg-blue-100"
-                                : "bg-amber-50 text-amber-700 hover:bg-amber-100"
-                            }`}
-                            title="Click to toggle Paid / Planned"
-                          >
-                            {exp.status}
-                          </button>
-                          <span className="font-mono-num text-sm font-bold text-slate-900 min-w-18 text-right">
-                            {exp.amount.toFixed(0)} {overview.currency}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => void budgetBusinessPort.deleteExpense(exp.id)}
-                            className="rounded-md p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600 cursor-pointer"
-                            title="Delete expense"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
-                        </div>
-                      </motion.div>
-                    );
-                  })
+                  filteredExpenses.map((exp) => (
+                    <ExpenseRow
+                      key={exp.id}
+                      expense={exp}
+                      currency={overview.currency}
+                      onToggleStatus={(item) =>
+                        void budgetBusinessPort.updateExpense({
+                          expenseId: item.id,
+                          status: item.status === "PAID" ? "PLANNED" : "PAID",
+                        })
+                      }
+                      onDelete={(id) => void budgetBusinessPort.deleteExpense(id)}
+                    />
+                  ))
                 )}
               </AnimatePresence>
             </div>

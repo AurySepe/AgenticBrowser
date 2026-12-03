@@ -16,6 +16,6 @@ export function bootstrapApp(): void {
     business: budgetBusinessPort,
     confirmation: confirmationPort,
   }).catch((err) => {
-    console.error("[BudgetTrackerMCP] Failed to start browser MCP server:", err);
+    console.error("[LedgerMCP] Failed to start browser MCP server:", err);
   });
 }
