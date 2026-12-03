@@ -5,11 +5,13 @@ Two existing initiatives — **WebMCP** and **MCP Apps** — also explore bringi
 ## WebMCP
 
 ### What it does
-WebMCP (W3C WebML CG) proposes a browser API (`navigator.modelContext` / `document.modelContext`) that lets web pages expose JavaScript tools directly to a browser agent, mainly as a cleaner and more reliable alternative to DOM scraping and browser automation.
+WebMCP (W3C WebML CG) proposes a browser API (`navigator.modelContext` / `document.modelContext`) that lets web pages expose JavaScript tools directly to a browser agent, reusing the page's live state and authenticated session instead of relying on DOM scraping.
 
-### Why it is incomplete
-- **It reinvents a standard that already exists**: MCP is already designed for exposing tools, dynamic resources, templates, and live change notifications, and it is more complete than a minimal JS tool API. Instead of inventing a separate browser-only protocol, a web app can just run standard MCP over a browser transport.
-- **It is mostly one-directional (`Agent → Page`)**: WebMCP focuses on letting an agent invoke actions on a page, not on a two-way workflow where the human and the agent collaborate continuously. It does not cover direct `UI → Chat` interactions (such as attaching a specific on-screen item as structured context, drafting a prompt from a button, or triggering an agent workflow from the UI) or a shared split-pane workspace where both frontends stay in sync.
+### What feels missing
+WebMCP is a very strong idea and moves in the same direction as AgenticBrowser, validating the value of exposing agent capabilities directly from the web frontend. Two choices, however, leave the experience incomplete:
+
+- **A lighter, separate spec instead of full MCP**: Rather than letting pages run a standard MCP server over a browser transport, WebMCP defines a smaller, browser-specific tool-only API. That leaves out standard MCP primitives like dynamic `Resources` and `ResourceTemplate`s, and splits the ecosystem when `@modelcontextprotocol/sdk` already works well and is more complete.
+- **No `UI → Chat` bridge**: WebMCP focuses on `Agent → Page` (`registerTool` / `provideContext`), but does not define how the visual UI talks back to the agent chat—such as attaching an on-screen item as structured context (`attachResource`), pre-filling a prompt (`draftPrompt`), or triggering an agent workflow from a button (`sendPrompt`). Without that return path, human and agent still cannot collaborate smoothly in both directions.
 
 ## MCP Apps (`SEP-1865`)
 

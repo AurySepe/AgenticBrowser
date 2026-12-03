@@ -35,7 +35,7 @@ To test this idea in practice, this repository includes:
 
 - [Why a Shared Frontend & Container](./docs/vision.md) — The reasoning behind combining human and agent frontends, and what the OS equivalent looks like for native apps.
 - [Interaction Patterns](./docs/ux-patterns.md) — Dynamic tools, UI-only sensitive inputs, human-only confirmations, live updates, and cross-app workflows.
-- [Comparison with WebMCP and MCP Apps](./docs/comparison.md) — What WebMCP and MCP Apps do, and why neither provides the same unified experience.
+- [Comparison with WebMCP and MCP Apps](./docs/comparison.md) — How this relates to WebMCP and MCP Apps, and what is still missing for a full two-way experience.
 - [Building a New Example App](./docs/building-an-example.md) — How to structure a new app with a shared `core/`, `ui/`, and `mcp/` and add it to `examples/`.
 - [Technical Architecture](./docs/architecture.md) — How Electron IPC, `PageMcpBridge`, OpenCode, and `agentic-browser-bridge` are wired together.
 
