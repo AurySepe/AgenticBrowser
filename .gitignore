@@ -23,6 +23,14 @@ pnpm-debug.log*
 # TypeScript incremental cache
 *.tsbuildinfo
 
+# Local SQLite databases & generated Prisma clients
+*.db
+*.db-journal
+examples/**/apps/api/src/generated/
+
+# Local video production workspace (Remotion + raw recordings)
+video/
+
 # OS & Editor
 .DS_Store
 Thumbs.db

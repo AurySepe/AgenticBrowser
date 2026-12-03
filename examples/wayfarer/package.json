@@ -1,0 +1,19 @@
+{
+  "name": "trip-planner-mcp-monorepo",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@11.25.0",
+  "scripts": {
+    "dev:api": "pnpm --filter @trip-planner/api dev",
+    "dev:web": "pnpm --filter @trip-planner/web dev",
+    "build": "pnpm -r build",
+    "build:api": "pnpm --filter @trip-planner/api build",
+    "build:web": "pnpm --filter @trip-planner/web build",
+    "typecheck": "pnpm -r typecheck",
+    "openapi:export": "pnpm --filter @trip-planner/api openapi:export",
+    "openapi:client": "pnpm --filter @trip-planner/web exec openapi-typescript ../api/openapi.json -o src/api/schema.d.ts",
+    "db:generate": "pnpm --filter @trip-planner/api db:generate",
+    "db:migrate": "pnpm --filter @trip-planner/api db:migrate"
+  }
+}

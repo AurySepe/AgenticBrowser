@@ -1,0 +1,19 @@
+{
+  "name": "budget-tracker-mcp-monorepo",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@11.25.0",
+  "scripts": {
+    "dev:api": "pnpm --filter @budget-tracker/api dev",
+    "dev:web": "pnpm --filter @budget-tracker/web dev",
+    "build": "pnpm -r build",
+    "build:api": "pnpm --filter @budget-tracker/api build",
+    "build:web": "pnpm --filter @budget-tracker/web build",
+    "typecheck": "pnpm -r typecheck",
+    "openapi:export": "pnpm --filter @budget-tracker/api openapi:export",
+    "openapi:client": "pnpm --filter @budget-tracker/web exec openapi-typescript ../api/openapi.json -o src/api/schema.d.ts",
+    "db:generate": "pnpm --filter @budget-tracker/api db:generate",
+    "db:migrate": "pnpm --filter @budget-tracker/api db:migrate"
+  }
+}

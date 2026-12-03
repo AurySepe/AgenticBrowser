@@ -1,0 +1,64 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "sqlite"
+}
+
+enum ExpenseCategory {
+  TRAVEL
+  FOOD
+  ACCOMMODATION
+  TRANSPORT
+  ENTERTAINMENT
+  UTILITIES
+  OTHER
+}
+
+enum ExpenseStatus {
+  PLANNED
+  PAID
+}
+
+model MonthlyBudget {
+  id         String   @id @default(uuid())
+  month      String   @unique
+  title      String
+  totalLimit Float    @default(2200)
+  currency   String   @default("EUR")
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  categoryLimits CategoryLimit[]
+  expenses       Expense[]
+}
+
+model CategoryLimit {
+  id              String          @id @default(uuid())
+  monthlyBudgetId String
+  category        ExpenseCategory
+  limitAmount     Float
+
+  monthlyBudget MonthlyBudget @relation(fields: [monthlyBudgetId], references: [id], onDelete: Cascade)
+
+  @@unique([monthlyBudgetId, category])
+}
+
+model Expense {
+  id              String          @id @default(uuid())
+  monthlyBudgetId String
+  title           String
+  category        ExpenseCategory @default(OTHER)
+  amount          Float
+  date            String
+  notes           String          @default("")
+  status          ExpenseStatus   @default(PLANNED)
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+
+  monthlyBudget MonthlyBudget @relation(fields: [monthlyBudgetId], references: [id], onDelete: Cascade)
+
+  @@index([monthlyBudgetId, date])
+}

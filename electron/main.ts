@@ -21,12 +21,14 @@ function getSenderOriginKey(url: string): string {
 }
 
 function createMainWindow(): void {
+  const iconFile = process.platform === 'win32' ? 'icon.ico' : 'icon.png';
   mainWindow = new BaseWindow({
     width: 1360,
     height: 860,
     minWidth: 720,
     minHeight: 460,
     title: 'AgenticBrowser',
+    icon: path.join(__dirname, '../assets', iconFile),
     titleBarStyle: 'hidden',
     titleBarOverlay: {
       color: '#1e1f22',
