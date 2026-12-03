@@ -2,6 +2,8 @@
 
 A proof-of-concept browser where a web app's visual interface and its MCP server live side by side, share the same state, and talk directly to each other.
 
+https://github.com/user-attachments/assets/6173aa72-566d-4030-8ff0-392e36b49aa5
+
 ## The Idea
 
 A graphical interface and an MCP server are both frontends to the same software. One is a frontend for humans; the other is a frontend for AI agents.
